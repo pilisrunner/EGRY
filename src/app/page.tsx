@@ -442,4 +442,70 @@ export default function Egry36ProjectApp() {
           {(
             [
               ["co_owner", "Tulajdonos (Péter / Rita)"],
-              ["pm", "Projektvezető (
+              ["pm", "Projektvezető (Misi)"],
+              ["contractor", "Mester Portál"],
+              ["viewer", "Nézegető (Család)"],
+            ] as [UserRole, string][]
+          ).map(([r, label]) => (
+            <button
+              key={r}
+              type="button"
+              onClick={() => setRole(r)}
+              className={`rounded-lg px-3 py-1.5 font-medium transition ${
+                role === r ? "bg-white text-slate-900" : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="ml-1 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 font-medium text-rose-300 transition hover:bg-slate-700"
+          >
+            Kijelentkezés
+          </button>
+        </div>
+      </header>
+
+      {role === "contractor" ? (
+        <ContractorPortal
+          contractorName="Nagy Gábor (Wema Épgép)"
+          tradeLayerName="Gépészet"
+          assignedItems={items.filter((i) => i.contractorName?.includes("Nagy Gábor"))}
+          onReportCompletion={handleReportCompletion}
+        />
+      ) : (
+        <>
+          {(role !== "viewer" || activeViewer.permissions.canViewBudget) && (
+            <ExecutiveCockpit
+              items={items}
+              defaultAreaSqm={73}
+              onMarkCashPaid={role === "co_owner" ? handleMarkCashPaid : undefined}
+            />
+          )}
+
+          {role === "viewer" && !activeViewer.permissions.canViewBudget && (
+            <div className="rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-600">
+              Nézegetői mód: A pénzügyi és költségvetési adatok rejtve vannak. A munkafolyamatok és fotók elérhetők.
+            </div>
+          )}
+
+          <ApprovalQueuePanel
+            role={role}
+            items={queue}
+            onApprove={handleApproveQueue}
+            onReject={handleRejectQueue}
+          />
+
+          {role === "co_owner" && (
+            <ViewerPermissionsPanel
+              viewers={viewers}
+              onToggle={handleToggleViewerPerm}
+            />
+          )}
+        </>
+      )}
+    </main>
+  );
+}
