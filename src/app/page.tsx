@@ -1,11 +1,11 @@
 "use client";
 
 import React, { useState } from "react";
-import { BudgetItem, UserRole, ViewerPermissions } from "@/types/project";
-import { ExecutiveCockpit } from "@/components/ExecutiveCockpit";
-import { ApprovalQueuePanel, QueueItem } from "@/components/ApprovalQueuePanel";
-import { ContractorPortal } from "@/components/ContractorPortal";
-import { ViewerPermissionsPanel, ViewerUserRow } from "@/components/ViewerPermissionsPanel";
+import { BudgetItem, UserRole, ViewerPermissions } from "../types/project";
+import { ExecutiveCockpit } from "../components/ExecutiveCockpit";
+import { ApprovalQueuePanel, QueueItem } from "../components/ApprovalQueuePanel";
+import { ContractorPortal } from "../components/ContractorPortal";
+import { ViewerPermissionsPanel, ViewerUserRow } from "../components/ViewerPermissionsPanel";
 
 const INITIAL_ITEMS: BudgetItem[] = [
   {
