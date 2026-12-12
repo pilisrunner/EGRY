@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { ViewerPermissions } from "@/types/project";
+import { ViewerPermissions } from "../types/project";
 
 export interface ViewerUserRow {
   userId: string;
