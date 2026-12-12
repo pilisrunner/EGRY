@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import type { Session } from "@supabase/supabase-js";
 import { BudgetItem, UserRole, ViewerPermissions, WorkflowStage } from "../types/project";
 import { ExecutiveCockpit } from "../components/ExecutiveCockpit";
 import { ApprovalQueuePanel, QueueItem } from "../components/ApprovalQueuePanel";
@@ -120,7 +121,16 @@ function parseContractorFromNotes(notes: string | null): string | null {
   return firstSegment || null;
 }
 
+const VALID_ROLES: UserRole[] = ["co_owner", "pm", "contractor", "viewer"];
+
 export default function Egry36ProjectApp() {
+  const [session, setSession] = useState<Session | null>(null);
+  const [authLoading, setAuthLoading] = useState<boolean>(true);
+  const [email, setEmail] = useState<string>("");
+  const [password, setPassword] = useState<string>("");
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [submittingAuth, setSubmittingAuth] = useState<boolean>(false);
+
   const [role, setRole] = useState<UserRole>("co_owner");
   const [items, setItems] = useState<BudgetItem[]>(INITIAL_ITEMS);
   const [queue, setQueue] = useState<QueueItem[]>(INITIAL_QUEUE);
@@ -129,8 +139,50 @@ export default function Egry36ProjectApp() {
 
   useEffect(() => {
     let active = true;
+    if (!supabase) {
+      setAuthLoading(false);
+      return;
+    }
+
+    supabase.auth.getSession().then(({ data }) => {
+      if (!active) return;
+      setSession(data.session ?? null);
+      setAuthLoading(false);
+    });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      if (!active) return;
+      setSession(nextSession ?? null);
+      setAuthLoading(false);
+    });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
     async function loadFromSupabase() {
-      if (!supabase) return;
+      if (!supabase || !session?.user) {
+        setItems(INITIAL_ITEMS);
+        setQueue(INITIAL_QUEUE);
+        setDataSourceLabel("Alap mintaadatok");
+        return;
+      }
+
+      const { data: profileData } = await supabase
+        .from("profiles")
+        .select("role")
+        .eq("id", session.user.id)
+        .maybeSingle();
+
+      if (active && profileData?.role && VALID_ROLES.includes(profileData.role as UserRole)) {
+        setRole(profileData.role as UserRole);
+      }
 
       const { data: dbItems, error: itemsError } = await supabase
         .from("budget_items")
@@ -228,7 +280,30 @@ export default function Egry36ProjectApp() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [session]);
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!supabase) {
+      setAuthError("Hiányzik a Supabase kliens konfigurációja.");
+      return;
+    }
+    setSubmittingAuth(true);
+    setAuthError(null);
+    const { error } = await supabase.auth.signInWithPassword({
+      email: email.trim(),
+      password,
+    });
+    setSubmittingAuth(false);
+    if (error) {
+      setAuthError("Hibás e-mail-cím vagy jelszó.");
+    }
+  };
+
+  const handleLogout = async () => {
+    if (!supabase) return;
+    await supabase.auth.signOut();
+  };
 
   const handleMarkCashPaid = (itemId: string) => {
     setItems((prev) =>
@@ -289,6 +364,68 @@ export default function Egry36ProjectApp() {
     );
   };
 
+  if (authLoading) {
+    return (
+      <main className="mx-auto max-w-md p-8 text-center text-sm text-slate-500">
+        Bejelentkezési állapot ellenőrzése...
+      </main>
+    );
+  }
+
+  if (!session) {
+    return (
+      <main className="mx-auto flex min-h-[70vh] max-w-md items-center p-4">
+        <form
+          onSubmit={handleLogin}
+          className="w-full space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
+        >
+          <div>
+            <h1 className="text-lg font-semibold text-slate-900">EGRY 36 • Bejelentkezés</h1>
+            <p className="text-xs text-slate-500">
+              Lépj be a Supabase fiókoddal az élő projektadatok eléréséhez.
+            </p>
+          </div>
+
+          <div className="space-y-1">
+            <label className="block text-xs font-medium text-slate-700">E-mail-cím</label>
+            <input
+              type="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
+              placeholder="nev@pelda.hu"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label className="block text-xs font-medium text-slate-700">Jelszó</label>
+            <input
+              type="password"
+              required
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
+              placeholder="••••••••"
+            />
+          </div>
+
+          {authError && (
+            <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">{authError}</p>
+          )}
+
+          <button
+            type="submit"
+            disabled={submittingAuth}
+            className="w-full rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white transition hover:bg-slate-800 disabled:opacity-50"
+          >
+            {submittingAuth ? "Belépés..." : "Bejelentkezés"}
+          </button>
+        </form>
+      </main>
+    );
+  }
+
   const activeViewer = viewers[1];
 
   return (
@@ -297,68 +434,12 @@ export default function Egry36ProjectApp() {
         <div className="text-sm font-semibold">
           EGRY 36 • Felújítás Menedzsment (MVP) •{" "}
           <span className="font-normal text-emerald-300">{dataSourceLabel}</span>
+          {session.user.email && (
+            <span className="ml-2 font-normal text-slate-400">({session.user.email})</span>
+          )}
         </div>
-        <div className="flex flex-wrap gap-1.5 text-xs">
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
           {(
             [
               ["co_owner", "Tulajdonos (Péter / Rita)"],
-              ["pm", "Projektvezető (Misi)"],
-              ["contractor", "Mester Portál"],
-              ["viewer", "Nézegető (Család)"],
-            ] as [UserRole, string][]
-          ).map(([r, label]) => (
-            <button
-              key={r}
-              type="button"
-              onClick={() => setRole(r)}
-              className={`rounded-lg px-3 py-1.5 font-medium transition ${
-                role === r ? "bg-white text-slate-900" : "bg-slate-800 text-slate-300 hover:bg-slate-700"
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      </header>
-
-      {role === "contractor" ? (
-        <ContractorPortal
-          contractorName="Nagy Gábor (Wema Épgép)"
-          tradeLayerName="Gépészet"
-          assignedItems={items.filter((i) => i.contractorName?.includes("Nagy Gábor"))}
-          onReportCompletion={handleReportCompletion}
-        />
-      ) : (
-        <>
-          {(role !== "viewer" || activeViewer.permissions.canViewBudget) && (
-            <ExecutiveCockpit
-              items={items}
-              defaultAreaSqm={73}
-              onMarkCashPaid={role === "co_owner" ? handleMarkCashPaid : undefined}
-            />
-          )}
-
-          {role === "viewer" && !activeViewer.permissions.canViewBudget && (
-            <div className="rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-600">
-              Nézegetői mód: A pénzügyi és költségvetési adatok rejtve vannak. A munkafolyamatok és fotók elérhetők.
-            </div>
-          )}
-
-          <ApprovalQueuePanel
-            role={role}
-            items={queue}
-            onApprove={handleApproveQueue}
-            onReject={handleRejectQueue}
-          />
-
-          {role === "co_owner" && (
-            <ViewerPermissionsPanel
-              viewers={viewers}
-              onToggle={handleToggleViewerPerm}
-            />
-          )}
-        </>
-      )}
-    </main>
-  );
-}
+              ["pm", "Projektvezető (
