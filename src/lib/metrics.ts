@@ -1,4 +1,4 @@
-import { BudgetItem } from "@/types/project";
+import { BudgetItem } from "../types/project";
 
 export interface CockpitSummary {
   areaSqm: number;
