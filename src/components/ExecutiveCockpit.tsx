@@ -1,8 +1,8 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { BudgetItem } from "@/types/project";
-import { calculateCockpitSummary, formatHuf } from "@/lib/metrics";
+import { BudgetItem } from "../types/project";
+import { calculateCockpitSummary, formatHuf } from "../lib/metrics";
 
 interface ExecutiveCockpitProps {
   items: BudgetItem[];
@@ -96,7 +96,7 @@ export const ExecutiveCockpit: React.FC<ExecutiveCockpitProps> = ({
               type="button"
               onClick={() => setTaskFilter("all")}
               className={`rounded-md px-3 py-1.5 ${
-                taskFilter === "all" ? "bg-white text-slate-900 shadow-xs" : "text-slate-600"
+                taskFilter === "all" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600"
               }`}
             >
               Mind ({summary.runningItems.length + summary.pendingItems.length})
@@ -105,7 +105,7 @@ export const ExecutiveCockpit: React.FC<ExecutiveCockpitProps> = ({
               type="button"
               onClick={() => setTaskFilter("running")}
               className={`rounded-md px-3 py-1.5 ${
-                taskFilter === "running" ? "bg-white text-slate-900 shadow-xs" : "text-slate-600"
+                taskFilter === "running" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600"
               }`}
             >
               Futó ({summary.runningItems.length})
@@ -114,7 +114,7 @@ export const ExecutiveCockpit: React.FC<ExecutiveCockpitProps> = ({
               type="button"
               onClick={() => setTaskFilter("pending")}
               className={`rounded-md px-3 py-1.5 ${
-                taskFilter === "pending" ? "bg-white text-slate-900 shadow-xs" : "text-slate-600"
+                taskFilter === "pending" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600"
               }`}
             >
               Várakozó ({summary.pendingItems.length})
