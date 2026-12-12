@@ -1,8 +1,8 @@
 "use client";
 
 import React, { useState } from "react";
-import { BudgetItem } from "@/types/project";
-import { formatHuf } from "@/lib/metrics";
+import { BudgetItem } from "../types/project";
+import { formatHuf } from "../lib/metrics";
 
 interface ContractorPortalProps {
   contractorName: string;
