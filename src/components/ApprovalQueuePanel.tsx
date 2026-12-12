@@ -1,8 +1,8 @@
 "use client";
 
 import React from "react";
-import { UserRole } from "@/types/project";
-import { formatHuf } from "@/lib/metrics";
+import { UserRole } from "../types/project";
+import { formatHuf } from "../lib/metrics";
 
 export interface QueueItem {
   id: string;
