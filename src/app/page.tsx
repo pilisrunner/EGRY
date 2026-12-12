@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useState } from "react";
-import { BudgetItem, UserRole, ViewerPermissions } from "../types/project";
+import React, { useEffect, useState } from "react";
+import { BudgetItem, UserRole, ViewerPermissions, WorkflowStage } from "../types/project";
 import { ExecutiveCockpit } from "../components/ExecutiveCockpit";
 import { ApprovalQueuePanel, QueueItem } from "../components/ApprovalQueuePanel";
 import { ContractorPortal } from "../components/ContractorPortal";
 import { ViewerPermissionsPanel, ViewerUserRow } from "../components/ViewerPermissionsPanel";
+import { supabase } from "../lib/supabaseClient";
 
 const INITIAL_ITEMS: BudgetItem[] = [
   {
@@ -113,11 +114,121 @@ const INITIAL_VIEWERS: ViewerUserRow[] = [
   },
 ];
 
+function parseContractorFromNotes(notes: string | null): string | null {
+  if (!notes) return null;
+  const firstSegment = notes.split("|")[0]?.trim();
+  return firstSegment || null;
+}
+
 export default function Egry36ProjectApp() {
   const [role, setRole] = useState<UserRole>("co_owner");
   const [items, setItems] = useState<BudgetItem[]>(INITIAL_ITEMS);
   const [queue, setQueue] = useState<QueueItem[]>(INITIAL_QUEUE);
   const [viewers, setViewers] = useState<ViewerUserRow[]>(INITIAL_VIEWERS);
+  const [dataSourceLabel, setDataSourceLabel] = useState<string>("Alap mintaadatok");
+
+  useEffect(() => {
+    let active = true;
+    async function loadFromSupabase() {
+      if (!supabase) return;
+
+      const { data: dbItems, error: itemsError } = await supabase
+        .from("budget_items")
+        .select(
+          "id, title, total_gross, planned_gross, workflow_stage, pm_qc_approved_at, owner_approved_at, completion_date, notes, rooms(name), trade_layers(name)"
+        )
+        .order("sheet_row_number", { ascending: true });
+
+      if (!active || itemsError || !dbItems || dbItems.length === 0) return;
+
+      const mappedItems: BudgetItem[] = dbItems.map((row) => {
+        const roomObj = Array.isArray(row.rooms) ? row.rooms[0] : row.rooms;
+        const tradeObj = Array.isArray(row.trade_layers)
+          ? row.trade_layers[0]
+          : row.trade_layers;
+        const totalGross = Number(row.total_gross) || 0;
+        const plannedGross = Number(row.planned_gross) || totalGross;
+        const stage = (row.workflow_stage || "planned") as WorkflowStage;
+
+        return {
+          id: String(row.id),
+          title: String(row.title),
+          roomName: roomObj?.name ? String(roomObj.name) : "Általános / Közös",
+          tradeLayerName: tradeObj?.name ? String(tradeObj.name) : "Általános",
+          contractorName: parseContractorFromNotes(row.notes),
+          plannedGross,
+          acceptedGross: totalGross,
+          paidGross: stage === "paid" ? totalGross : 0,
+          paymentMethod: stage === "paid" ? "cash" : null,
+          startDate: null,
+          endDate: row.completion_date ? String(row.completion_date) : null,
+          workflowStage: stage,
+          pmReviewed: Boolean(row.pm_qc_approved_at || row.owner_approved_at),
+          qcApproved: Boolean(row.pm_qc_approved_at),
+        };
+      });
+
+      setItems(mappedItems);
+      setDataSourceLabel("Supabase (budget_items)");
+
+      const { data: dbQueue, error: queueError } = await supabase
+        .from("approval_queue")
+        .select("id, queue_type, payload, discrepancy_note, created_at")
+        .eq("status", "pending")
+        .order("created_at", { ascending: false });
+
+      if (!active || queueError || !dbQueue) return;
+
+      const mappedQueue: QueueItem[] = dbQueue.map((q) => {
+        const payloadObj =
+          q.payload && typeof q.payload === "object"
+            ? (q.payload as Record<string, unknown>)
+            : {};
+        const parsedObj =
+          payloadObj.parsed && typeof payloadObj.parsed === "object"
+            ? (payloadObj.parsed as Record<string, unknown>)
+            : null;
+        const mappedObj =
+          payloadObj.mapped && typeof payloadObj.mapped === "object"
+            ? (payloadObj.mapped as Record<string, unknown>)
+            : null;
+
+        const title =
+          (typeof mappedObj?.title === "string" && mappedObj.title) ||
+          (typeof payloadObj.title === "string" && payloadObj.title) ||
+          `Várólistás tétel (${String(q.queue_type)})`;
+
+        const rawAmount =
+          parsedObj?.amount_gross ?? mappedObj?.total_gross ?? payloadObj.amount_gross;
+        const amountGross =
+          typeof rawAmount === "number" && !Number.isNaN(rawAmount) ? rawAmount : null;
+
+        return {
+          id: String(q.id),
+          queueType: (q.queue_type as QueueItem["queueType"]) || "gmail_quote",
+          title,
+          contractorName:
+            typeof parsedObj?.beneficiary_name === "string"
+              ? parsedObj.beneficiary_name
+              : null,
+          amountGross,
+          discrepancyNote: q.discrepancy_note ? String(q.discrepancy_note) : null,
+          createdAt: q.created_at
+            ? String(q.created_at).slice(0, 10)
+            : new Date().toISOString().slice(0, 10),
+        };
+      });
+
+      if (mappedQueue.length > 0) {
+        setQueue(mappedQueue);
+      }
+    }
+
+    loadFromSupabase();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleMarkCashPaid = (itemId: string) => {
     setItems((prev) =>
@@ -184,7 +295,8 @@ export default function Egry36ProjectApp() {
     <main className="mx-auto max-w-6xl space-y-6 p-4 md:p-8">
       <header className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-900 px-4 py-3 text-white">
         <div className="text-sm font-semibold">
-          EGRY 36 • Felújítás Menedzsment (MVP)
+          EGRY 36 • Felújítás Menedzsment (MVP) •{" "}
+          <span className="font-normal text-emerald-300">{dataSourceLabel}</span>
         </div>
         <div className="flex flex-wrap gap-1.5 text-xs">
           {(
