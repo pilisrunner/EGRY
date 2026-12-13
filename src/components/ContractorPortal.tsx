@@ -2,12 +2,13 @@
 
 import React, { useState } from "react";
 import { BudgetItem } from "../types/project";
-import { formatHuf } from "../lib/metrics";
+import { formatHuf, getWorkflowStageLabel } from "../lib/metrics";
 
 interface ContractorPortalProps {
   contractorName: string;
   tradeLayerName: string;
   assignedItems: BudgetItem[];
+  onStartWork?: (itemId: string) => Promise<void> | void;
   onReportCompletion: (itemId: string, note: string) => Promise<void> | void;
 }
 
@@ -15,6 +16,7 @@ export const ContractorPortal: React.FC<ContractorPortalProps> = ({
   contractorName,
   tradeLayerName,
   assignedItems,
+  onStartWork,
   onReportCompletion,
 }) => {
   const [notesById, setNotesById] = useState<Record<string, string>>({});
@@ -36,18 +38,19 @@ export const ContractorPortal: React.FC<ContractorPortalProps> = ({
       <div className="space-y-3">
         {assignedItems.map((item) => {
           const remaining = Math.max(0, item.acceptedGross - item.paidGross);
+          const canStartWork = item.workflowStage === "owner_approved";
           const canReportDone = item.workflowStage === "in_progress";
 
           return (
             <div
               key={item.id}
-              className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm space-y-3"
+              className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="font-medium text-slate-900">{item.title}</h3>
                   <p className="text-xs text-slate-500">
-                    {item.roomName} • Állapot: {item.workflowStage}
+                    {item.roomName} • Állapot: {getWorkflowStageLabel(item.workflowStage)}
                   </p>
                 </div>
                 <div className="text-right text-sm">
@@ -59,6 +62,18 @@ export const ContractorPortal: React.FC<ContractorPortalProps> = ({
                   </div>
                 </div>
               </div>
+
+              {canStartWork && onStartWork && (
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => onStartWork(item.id)}
+                    className="rounded-lg bg-emerald-600 px-4 py-1.5 text-sm font-medium text-white transition hover:bg-emerald-700"
+                  >
+                    Munka indítása
+                  </button>
+                </div>
+              )}
 
               {canReportDone && (
                 <div className="flex flex-col gap-2 sm:flex-row">
@@ -74,7 +89,7 @@ export const ContractorPortal: React.FC<ContractorPortalProps> = ({
                   <button
                     type="button"
                     onClick={() => onReportCompletion(item.id, notesById[item.id] ?? "")}
-                    className="rounded-lg bg-blue-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-blue-700"
+                    className="rounded-lg bg-blue-600 px-4 py-1.5 text-sm font-medium text-white transition hover:bg-blue-700"
                   >
                     Készre jelentés Misinek
                   </button>
