@@ -709,7 +709,13 @@ export function CockpitView(props: CockpitViewProps) {
                 <div className="divide-y divide-slate-100">
                   {queueItems.map((q) => {
                     const fresh = isItemFresh(q.createdAt, lastSeenIso);
-                    const gmailHref = buildGmailUrl(q.gmailMessageId, q.gmailThreadId);
+                    const gmailHref = buildGmailUrl({
+                      messageId: q.gmailMessageId,
+                      threadId: q.gmailThreadId,
+                      subject: q.emailSubject,
+                      senderEmail: q.senderEmail,
+                      fallbackQuery: q.title,
+                    });
                     return (
                       <div
                         key={q.id}
