@@ -176,11 +176,10 @@ export const ExecutiveCockpit: React.FC<ExecutiveCockpitProps> = ({
                     </div>
                   </div>
 
-                  {/* Misi (pm) szakmai és műszaki átvételi lépései */}
+                  {/* Misi (pm) kizárólag beérkezett ajánlatra és készre jelentett munkára léphet */}
                   {role === "pm" && onTransitionStage && (
                     <>
-                      {(task.workflowStage === "planned" ||
-                        task.workflowStage === "quote_submitted") && (
+                      {task.workflowStage === "quote_submitted" && (
                         <button
                           type="button"
                           onClick={() => onTransitionStage(task.id, "pm_reviewed")}
@@ -207,7 +206,7 @@ export const ExecutiveCockpit: React.FC<ExecutiveCockpitProps> = ({
                   {role === "co_owner" && (
                     <>
                       {onTransitionStage &&
-                        ["planned", "quote_submitted", "pm_reviewed"].includes(
+                        ["quote_submitted", "pm_reviewed"].includes(
                           task.workflowStage
                         ) && (
                           <button
