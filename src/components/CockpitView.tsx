@@ -1,6 +1,7 @@
 "use client";
 
-import React from "react";
+import React, { useCallback, useEffect, useState } from "react";
+import { createClient } from "@supabase/supabase-js";
 import {
   ApprovalQueueItem,
   BudgetItem,
@@ -16,10 +17,50 @@ import {
   isItemFresh,
 } from "../lib/metrics";
 
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || "";
+const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() || "";
+const supabase =
+  supabaseUrl && supabaseAnonKey
+    ? createClient(supabaseUrl, supabaseAnonKey)
+    : null;
+
 const SHEETS_BUDGET_URL =
   "https://docs.google.com/spreadsheets/d/1GEUDuNLeli9vuyrwn3INyTD6N33l3XSY6cPdHnd16Ic/edit";
 const SHEETS_INTERIOR_URL =
   "https://drive.google.com/drive/search?q=EGRY%20J%C3%93ZSEF%2036";
+
+const ROOM_OPTIONS = [
+  "Előszoba",
+  "Nappali–Konyha",
+  "Hálószoba",
+  "Gyerekszoba",
+  "Fürdőszoba",
+  "WC",
+  "Kamra",
+  "Általános / Közös",
+];
+
+const TRADE_OPTIONS = [
+  "Bontás",
+  "Falazás / Szárazépítészet",
+  "Gépészet",
+  "Villanyszerelés & Klíma",
+  "Aljzat",
+  "Nyílászárók",
+  "Burkolás & Festés",
+  "Szaniterek",
+  "Beépített bútorok",
+];
+
+interface SitePhotoRecord {
+  id: string;
+  photoUrl: string;
+  roomName: string;
+  tradeLayerName: string;
+  isConcealedWork: boolean;
+  caption: string | null;
+  takenAt: string;
+}
 
 const STAGE_META: Record<
   WorkflowStage,
@@ -127,7 +168,128 @@ export function CockpitView(props: CockpitViewProps) {
   const isPrivileged = ["co_owner", "pm"].includes(role);
   const canSeeBudget =
     isPrivileged || (role === "viewer" && viewerPerms.canViewBudget);
+  const canSeePhotos =
+    role !== "viewer" || Boolean(viewerPerms.canViewPhotos);
   const totalFresh = freshBudgetCount + freshQueueCount;
+
+  const [photos, setPhotos] = useState<SitePhotoRecord[]>([]);
+  const [photoRoom, setPhotoRoom] = useState<string>(ROOM_OPTIONS[0]);
+  const [photoTrade, setPhotoTrade] = useState<string>(TRADE_OPTIONS[0]);
+  const [photoCaption, setPhotoCaption] = useState<string>("");
+  const [isConcealed, setIsConcealed] = useState<boolean>(false);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [uploadingPhoto, setUploadingPhoto] = useState<boolean>(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const [onlyConcealed, setOnlyConcealed] = useState<boolean>(false);
+
+  const loadPhotos = useCallback(async () => {
+    if (!supabase || !canSeePhotos) return;
+    const { data, error } = await supabase
+      .from("site_photos")
+      .select("*")
+      .order("taken_at", { ascending: false });
+
+    if (error) {
+      setPhotoError(error.message);
+      return;
+    }
+
+    if (data) {
+      const mapped: SitePhotoRecord[] = (
+        data as Record<string, unknown>[]
+      ).map((row, idx) => ({
+        id: String(row.id ?? idx),
+        photoUrl: String(row.photo_url || ""),
+        roomName: String(row.room_name || "Általános / Közös"),
+        tradeLayerName: String(row.trade_layer_name || "Általános"),
+        isConcealedWork: Boolean(row.is_concealed_work),
+        caption: (row.caption as string | null) ?? null,
+        takenAt: String(row.taken_at || new Date().toISOString()),
+      }));
+      setPhotos(mapped);
+    }
+  }, [canSeePhotos]);
+
+  useEffect(() => {
+    if (activeTab === "execution" && canSeePhotos) {
+      loadPhotos();
+    }
+  }, [activeTab, canSeePhotos, loadPhotos]);
+
+  const handlePhotoUpload = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPhotoError(null);
+    if (!supabase) {
+      setPhotoError("Hiányzik a Supabase kapcsolat.");
+      return;
+    }
+    if (!selectedFile) {
+      setPhotoError("Válassz ki egy fotót a feltöltéshez.");
+      return;
+    }
+
+    setUploadingPhoto(true);
+    try {
+      const ext = selectedFile.name.split(".").pop()?.toLowerCase() || "jpg";
+      const filePath =
+        "egry36/" +
+        Date.now() +
+        "_" +
+        Math.random().toString(36).slice(2, 8) +
+        "." +
+        ext;
+
+      const { error: uploadErr } = await supabase.storage
+        .from("site-photos")
+        .upload(filePath, selectedFile, { upsert: false });
+
+      if (uploadErr) {
+        throw new Error("Feltöltési hiba (site-photos): " + uploadErr.message);
+      }
+
+      const { data: urlData } = supabase.storage
+        .from("site-photos")
+        .getPublicUrl(filePath);
+      const publicUrl = urlData?.publicUrl || filePath;
+
+      const { data: authData } = await supabase.auth.getUser();
+      const { error: insertErr } = await supabase.from("site_photos").insert({
+        uploaded_by: authData?.user?.id ?? null,
+        photo_url: publicUrl,
+        is_concealed_work: isConcealed,
+        caption: photoCaption.trim() || null,
+        taken_at: new Date().toISOString(),
+      });
+
+      if (insertErr) {
+        throw new Error("Adatbázis mentési hiba: " + insertErr.message);
+      }
+
+      const newRec: SitePhotoRecord = {
+        id: String(Date.now()),
+        photoUrl: publicUrl,
+        roomName: photoRoom,
+        tradeLayerName: photoTrade,
+        isConcealedWork: isConcealed,
+        caption: photoCaption.trim() || null,
+        takenAt: new Date().toISOString(),
+      };
+      setPhotos((prev) => [newRec, ...prev]);
+      setPhotoCaption("");
+      setIsConcealed(false);
+      setSelectedFile(null);
+    } catch (err) {
+      setPhotoError(
+        err instanceof Error ? err.message : "Ismeretlen fotófeltöltési hiba."
+      );
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
+
+  const visiblePhotos = onlyConcealed
+    ? photos.filter((p) => p.isConcealedWork)
+    : photos;
 
   return (
     <div className="min-h-screen bg-[#F7F6F2] text-slate-900 pb-24 md:pb-12">
@@ -714,20 +876,170 @@ export function CockpitView(props: CockpitViewProps) {
         )}
 
         {activeTab === "execution" && (
-          <div className="bg-white rounded-2xl border border-slate-200/90 p-6 space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-lg font-semibold text-slate-900">
-                Hibalista (Snag / Punch List) & Kivitelezés
-              </h2>
-              <span className="px-2.5 py-1 rounded-full text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200">
-                2. Fázis – Következő lépés
-              </span>
-            </div>
-            <p className="text-sm text-slate-600">
-              Itt jelenik meg a Péter, Rita és Misi által rögzíthető hibalista,
-              kötelező „Hiba előtti” és „Javítás utáni” fotócsatolással, valamint
-              a tervtár és ütemterv.
-            </p>
+          <div className="space-y-6">
+            {!canSeePhotos ? (
+              <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-sm text-amber-900">
+                A fotódokumentáció megtekintése ehhez a nézegetői profilhoz ki van kapcsolva.
+              </div>
+            ) : (
+              <>
+                <section className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs space-y-4">
+                  <div>
+                    <h2 className="text-base font-semibold text-slate-900">
+                      Helyszíni fotó feltöltése (site-photos)
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Képfájl a Supabase Storage-ba kerül, a bejegyzés a site_photos táblába mentődik
+                    </p>
+                  </div>
+
+                  <form onSubmit={handlePhotoUpload} className="space-y-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Helyiség
+                        </label>
+                        <select
+                          value={photoRoom}
+                          onChange={(e) => setPhotoRoom(e.target.value)}
+                          className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+                        >
+                          {ROOM_OPTIONS.map((r) => (
+                            <option key={r} value={r}>
+                              {r}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Műszaki réteg / Szakág
+                        </label>
+                        <select
+                          value={photoTrade}
+                          onChange={(e) => setPhotoTrade(e.target.value)}
+                          className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+                        >
+                          {TRADE_OPTIONS.map((t) => (
+                            <option key={t} value={t}>
+                              {t}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Képfájl kiválasztása
+                      </label>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) =>
+                          setSelectedFile(e.target.files?.[0] || null)
+                        }
+                        className="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-slate-100 file:text-slate-800 hover:file:bg-slate-200"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Megjegyzés / nyomvonal leírása
+                      </label>
+                      <input
+                        type="text"
+                        value={photoCaption}
+                        onChange={(e) => setPhotoCaption(e.target.value)}
+                        placeholder="Pl. fürdőszoba lefolyó és hideg-meleg kiállások burkolás előtt"
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900"
+                      />
+                    </div>
+
+                    <label className="flex items-center gap-2 text-xs font-medium text-slate-800 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={isConcealed}
+                        onChange={(e) => setIsConcealed(e.target.checked)}
+                        className="h-4 w-4 rounded border-slate-300 text-slate-900"
+                      />
+                      <span>
+                        „Falba zárt” (rejtett) szerelés jelölése (vízcső, kábel, klímacső)
+                      </span>
+                    </label>
+
+                    {photoError && (
+                      <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-3">
+                        {photoError}
+                      </p>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={uploadingPhoto}
+                      className="px-4 py-2.5 rounded-xl text-xs font-semibold bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-60"
+                    >
+                      {uploadingPhoto ? "Feltöltés..." : "Fotó feltöltése"}
+                    </button>
+                  </form>
+                </section>
+
+                <section className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="text-base font-semibold text-slate-900">
+                      {"Helyszíni fotónapló (" + visiblePhotos.length + ")"}
+                    </h2>
+                    <button
+                      onClick={() => setOnlyConcealed(!onlyConcealed)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition ${
+                        onlyConcealed
+                          ? "bg-amber-600 text-white border-amber-600"
+                          : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
+                      }`}
+                    >
+                      Csak „Falba zárt” szerelések
+                    </button>
+                  </div>
+
+                  {visiblePhotos.length === 0 ? (
+                    <p className="text-sm text-slate-500 py-4">
+                      Még nincs feltöltött helyszíni fotó.
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                      {visiblePhotos.map((p) => (
+                        <article
+                          key={p.id}
+                          className="rounded-xl border border-slate-200 overflow-hidden bg-slate-50/40 flex flex-col"
+                        >
+                          <img
+                            src={p.photoUrl}
+                            alt={p.caption || p.roomName}
+                            className="w-full h-44 object-cover bg-slate-200"
+                          />
+                          <div className="p-3 space-y-1 text-xs">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-slate-900">
+                                {p.roomName}
+                              </span>
+                              {p.isConcealedWork && (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-200">
+                                  FALBA ZÁRT
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-slate-500">{p.tradeLayerName}</p>
+                            {p.caption && (
+                              <p className="text-slate-700 pt-1">{p.caption}</p>
+                            )}
+                          </div>
+                        </article>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              </>
+            )}
           </div>
         )}
 
