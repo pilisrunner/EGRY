@@ -1,4 +1,4 @@
-import { BudgetItem, WorkflowStage } from "../types/project";
+import { BudgetItem } from "@/types/project";
 
 export interface CockpitSummary {
   areaSqm: number;
@@ -52,29 +52,50 @@ export function calculateCockpitSummary(
   };
 }
 
-export function getWorkflowStageLabel(stage: WorkflowStage): string {
-  switch (stage) {
-    case "planned":
-      return "Tervezett";
-    case "quote_submitted":
-      return "Ajánlat – Misi ellenőrzésére vár";
-    case "pm_reviewed":
-      return "Misi okézta – Megrendelésre vár";
-    case "owner_approved":
-      return "Megrendelve";
-    case "in_progress":
-      return "Folyamatban";
-    case "completed_reported":
-      return "Készre jelentve – Átvételre vár";
-    case "qc_accepted_payment_ready":
-      return "Átvéve – Számla / fizetés egyeztetés";
-    case "paid":
-      return "Kifizetve";
-    default:
-      return stage;
-  }
+export function formatHuf(amount: number): string {
+  return `${Math.round(amount).toLocaleString("hu-HU")} Ft`;
 }
 
-export function formatHuf(amount: number): string {
-  return `${amount.toLocaleString("hu-HU")} Ft`;
+/**
+ * Eredeti Gmail levél/szál közvetlen URL generálása (messageId/threadId alapján,
+ * hiányzó ID esetén pontos Gmail keresési fallbackkel).
+ */
+export function buildGmailUrl(params: {
+  messageId?: string | null;
+  threadId?: string | null;
+  subject?: string | null;
+  senderEmail?: string | null;
+  fallbackQuery?: string | null;
+}): string {
+  const cleanId = (params.threadId || params.messageId || "").trim();
+  if (cleanId) {
+    return `https://mail.google.com/mail/u/0/#all/${encodeURIComponent(cleanId)}`;
+  }
+  const parts: string[] = [];
+  if (params.senderEmail) parts.push(`from:${params.senderEmail}`);
+  if (params.subject) parts.push(`"${params.subject}"`);
+  if (parts.length === 0 && params.fallbackQuery) {
+    parts.push(params.fallbackQuery);
+  }
+  const query = parts.length > 0 ? parts.join(" ") : "Egry 36";
+  return `https://mail.google.com/mail/u/0/#search/${encodeURIComponent(query)}`;
+}
+
+/**
+ * Eldönti, hogy egy tétel új vagy frissen módosult-e a legutóbbi megtekintés óta.
+ */
+export function isItemFresh(
+  timestamp: string | null | undefined,
+  lastSeenIso: string | null
+): boolean {
+  if (!timestamp) return false;
+  const itemTime = new Date(timestamp).getTime();
+  if (Number.isNaN(itemTime)) return false;
+
+  if (!lastSeenIso) {
+    // Ha még nincs mentett last_seen_at, az elmúlt 72 óra tételeit tekinti frissnek
+    return Date.now() - itemTime <= 72 * 60 * 60 * 1000;
+  }
+  const seenTime = new Date(lastSeenIso).getTime();
+  return itemTime > seenTime;
 }
