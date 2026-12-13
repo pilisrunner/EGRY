@@ -8,6 +8,7 @@ import { ApprovalQueuePanel, QueueItem } from "../components/ApprovalQueuePanel"
 import { ContractorPortal } from "../components/ContractorPortal";
 import { ViewerPermissionsPanel, ViewerUserRow } from "../components/ViewerPermissionsPanel";
 import { supabase } from "../lib/supabaseClient";
+import { getWorkflowStageLabel } from "../lib/metrics";
 
 const INITIAL_ITEMS: BudgetItem[] = [
   {
@@ -141,12 +142,32 @@ export default function Egry36ProjectApp() {
       setRole(profileData.role as UserRole);
     }
 
-    const { data: dbItems, error: itemsError } = await supabase
-      .from("budget_items")
-      .select(
-        "id, title, total_gross, planned_gross, workflow_stage, pm_qc_approved_at, owner_approved_at, completion_date, notes, rooms(name), trade_layers(name)"
-      )
-      .order("sheet_row_number", { ascending: true });
+    const [{ data: dbItems, error: itemsError }, { data: dbPayments }] = await Promise.all([
+      supabase
+        .from("budget_items")
+        .select(
+          "id, title, total_gross, planned_gross, workflow_stage, pm_qc_approved_at, owner_approved_at, completion_date, notes, rooms(name), trade_layers(name)"
+        )
+        .order("sheet_row_number", { ascending: true }),
+      supabase
+        .from("payments")
+        .select("budget_item_id, amount_gross, method, payment_date"),
+    ]);
+
+    const paidByItem = new Map<string, { sum: number; lastMethod: "transfer" | "cash" | null }>();
+    if (dbPayments) {
+      for (const p of dbPayments) {
+        if (!p.budget_item_id) continue;
+        const key = String(p.budget_item_id);
+        const prev = paidByItem.get(key) ?? { sum: 0, lastMethod: null };
+        const method =
+          p.method === "cash" || p.method === "transfer" ? p.method : prev.lastMethod;
+        paidByItem.set(key, {
+          sum: prev.sum + (Number(p.amount_gross) || 0),
+          lastMethod: method,
+        });
+      }
+    }
 
     if (!itemsError && dbItems && dbItems.length > 0) {
       const mappedItems: BudgetItem[] = dbItems.map((row) => {
@@ -157,6 +178,13 @@ export default function Egry36ProjectApp() {
         const totalGross = Number(row.total_gross) || 0;
         const plannedGross = Number(row.planned_gross) || totalGross;
         const stage = (row.workflow_stage || "planned") as WorkflowStage;
+        const paymentAgg = paidByItem.get(String(row.id));
+        const paidGross =
+          paymentAgg && paymentAgg.sum > 0
+            ? paymentAgg.sum
+            : stage === "paid"
+            ? totalGross
+            : 0;
 
         return {
           id: String(row.id),
@@ -166,8 +194,8 @@ export default function Egry36ProjectApp() {
           contractorName: parseContractorFromNotes(row.notes),
           plannedGross,
           acceptedGross: totalGross,
-          paidGross: stage === "paid" ? totalGross : 0,
-          paymentMethod: stage === "paid" ? "cash" : null,
+          paidGross,
+          paymentMethod: paymentAgg?.lastMethod ?? (stage === "paid" ? "cash" : null),
           startDate: null,
           endDate: row.completion_date ? String(row.completion_date) : null,
           workflowStage: stage,
@@ -292,30 +320,109 @@ export default function Egry36ProjectApp() {
     await supabase.auth.signOut();
   };
 
-  const handleMarkCashPaid = async (itemId: string) => {
-    const target = items.find((i) => i.id === itemId);
+  const handleTransitionStage = async (itemId: string, nextStage: WorkflowStage) => {
+    const nowIso = new Date().toISOString();
     setItems((prev) =>
       prev.map((item) =>
         item.id === itemId
           ? {
               ...item,
-              paidGross: item.acceptedGross,
+              workflowStage: nextStage,
+              pmReviewed: nextStage === "pm_reviewed" ? true : item.pmReviewed,
+              qcApproved:
+                nextStage === "qc_accepted_payment_ready" ? true : item.qcApproved,
+            }
+          : item
+      )
+    );
+    setActionBanner(null);
+
+    if (!supabase || !session?.user) return;
+
+    const updates: Record<string, unknown> = {
+      workflow_stage: nextStage,
+      updated_at: nowIso,
+    };
+    if (nextStage === "owner_approved") {
+      updates.owner_approved_at = nowIso;
+    }
+    if (nextStage === "qc_accepted_payment_ready") {
+      updates.pm_qc_approved_at = nowIso;
+    }
+
+    const { error } = await supabase
+      .from("budget_items")
+      .update(updates)
+      .eq("id", itemId);
+
+    if (error) {
+      setActionBanner(`Hiba a státuszfrissítéskor: ${error.message}`);
+    } else {
+      setActionBanner(`Állapot frissítve: ${getWorkflowStageLabel(nextStage)}.`);
+    }
+
+    await fetchProjectData(session.user.id);
+  };
+
+  const handleMarkCashPaid = async (itemId: string) => {
+    const target = items.find((i) => i.id === itemId);
+    if (!target) return;
+
+    const targetTotal = target.acceptedGross || target.plannedGross;
+    const remainingAmount = Math.max(0, targetTotal - target.paidGross);
+    const paymentAmount = remainingAmount > 0 ? remainingAmount : targetTotal;
+
+    setItems((prev) =>
+      prev.map((item) =>
+        item.id === itemId
+          ? {
+              ...item,
+              paidGross: targetTotal,
               paymentMethod: "cash",
               workflowStage: "paid",
             }
           : item
       )
     );
+    setActionBanner(null);
 
-    if (!supabase || !session?.user || !target) return;
+    if (!supabase || !session?.user) return;
 
-    await supabase
+    const today = new Date().toISOString().slice(0, 10);
+
+    const { error: paymentError } = await supabase.from("payments").insert({
+      budget_item_id: itemId,
+      amount_gross: paymentAmount,
+      payment_date: today,
+      method: "cash",
+      payment_type: "final",
+      source: "manual_cash",
+      verified_by_owner: true,
+    });
+
+    if (paymentError) {
+      setActionBanner(`Hiba a kifizetés rögzítésekor: ${paymentError.message}`);
+      await fetchProjectData(session.user.id);
+      return;
+    }
+
+    const { error: itemUpdateError } = await supabase
       .from("budget_items")
       .update({
         workflow_stage: "paid",
         updated_at: new Date().toISOString(),
       })
       .eq("id", itemId);
+
+    if (itemUpdateError) {
+      setActionBanner(
+        `Kifizetés rögzítve, de a tétel státuszfrissítése hibázott: ${itemUpdateError.message}`
+      );
+    } else {
+      setActionBanner(`Kifizetés rögzítve (${target.title}) – státusz: Kifizetve.`);
+    }
+
+    await fetchProjectData(session.user.id);
   };
 
   const handleApproveQueue = async (queueId: string) => {
@@ -362,7 +469,6 @@ export default function Egry36ProjectApp() {
 
     if (queueRow?.matched_budget_item_id) {
       const updates: Record<string, unknown> = {
-        owner_approved_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       };
       if (typeof grossAmount === "number" && grossAmount > 0) {
@@ -370,6 +476,8 @@ export default function Egry36ProjectApp() {
       }
       if (queueRow.queue_type === "gmail_completion") {
         updates.workflow_stage = "completed_reported";
+      } else if (queueRow.queue_type === "gmail_quote") {
+        updates.workflow_stage = "quote_submitted";
       }
 
       await supabase
@@ -377,7 +485,7 @@ export default function Egry36ProjectApp() {
         .update(updates)
         .eq("id", queueRow.matched_budget_item_id);
 
-      setActionBanner("Jóváhagyva és frissítve a meglévő tételen.");
+      setActionBanner("Jóváhagyva és átvezetve a meglévő tételre.");
     } else if (
       queueRow &&
       (queueRow.queue_type === "gmail_quote" || queueRow.queue_type === "gmail_completion")
@@ -391,14 +499,16 @@ export default function Egry36ProjectApp() {
         title: itemTitle,
         total_gross: typeof grossAmount === "number" && grossAmount > 0 ? grossAmount : 0,
         planned_gross: typeof grossAmount === "number" && grossAmount > 0 ? grossAmount : 0,
-        workflow_stage: "owner_approved",
-        owner_approved_at: new Date().toISOString(),
+        workflow_stage:
+          queueRow.queue_type === "gmail_completion"
+            ? "completed_reported"
+            : "quote_submitted",
         notes: target?.contractorName
           ? `${target.contractorName} | Gmail várólistából`
           : "Gmail várólistából",
       });
 
-      setActionBanner("Jóváhagyva és új tételként felvéve a költségvetésbe.");
+      setActionBanner("Jóváhagyva és felvéve a költségvetésbe.");
     }
 
     await fetchProjectData(session.user.id);
@@ -428,7 +538,8 @@ export default function Egry36ProjectApp() {
     await fetchProjectData(session.user.id);
   };
 
-  const handleReportCompletion = (itemId: string, note: string) => {
+  const handleReportCompletion = async (itemId: string, note: string) => {
+    const targetItem = items.find((i) => i.id === itemId);
     setItems((prev) =>
       prev.map((item) =>
         item.id === itemId
@@ -440,14 +551,26 @@ export default function Egry36ProjectApp() {
       {
         id: `q-${Date.now()}`,
         queueType: "gmail_completion",
-        title: `Készre jelentés: ${items.find((i) => i.id === itemId)?.title ?? itemId}`,
-        contractorName: "Nagy Gábor",
-        amountGross: 932000,
+        title: `Készre jelentés: ${targetItem?.title ?? itemId}`,
+        contractorName: targetItem?.contractorName ?? "Mester",
+        amountGross: targetItem
+          ? Math.max(0, (targetItem.acceptedGross || targetItem.plannedGross) - targetItem.paidGross)
+          : null,
         discrepancyNote: note || "Mester készre jelentette – Misi műszaki átvételére vár.",
         createdAt: new Date().toISOString().slice(0, 10),
       },
       ...prev,
     ]);
+
+    if (!supabase || !session?.user) return;
+
+    await supabase
+      .from("budget_items")
+      .update({
+        workflow_stage: "completed_reported",
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", itemId);
   };
 
   const handleToggleViewerPerm = (
@@ -593,7 +716,9 @@ export default function Egry36ProjectApp() {
           {(role !== "viewer" || activeViewer.permissions.canViewBudget) && (
             <ExecutiveCockpit
               items={items}
+              role={role}
               defaultAreaSqm={73}
+              onTransitionStage={handleTransitionStage}
               onMarkCashPaid={role === "co_owner" ? handleMarkCashPaid : undefined}
             />
           )}
