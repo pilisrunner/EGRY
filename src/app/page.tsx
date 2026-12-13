@@ -7,6 +7,7 @@ import { ExecutiveCockpit } from "../components/ExecutiveCockpit";
 import { ApprovalQueuePanel, QueueItem } from "../components/ApprovalQueuePanel";
 import { ContractorPortal } from "../components/ContractorPortal";
 import { ViewerPermissionsPanel, ViewerUserRow } from "../components/ViewerPermissionsPanel";
+import { PhotoJournalPanel } from "../components/PhotoJournalPanel";
 import { supabase } from "../lib/supabaseClient";
 import { getWorkflowStageLabel } from "../lib/metrics";
 
@@ -745,6 +746,12 @@ export default function Egry36ProjectApp() {
           )}
         </>
       )}
+
+      <PhotoJournalPanel
+        role={role}
+        userId={session.user.id}
+        canViewPhotos={role !== "viewer" || activeViewer.permissions.canViewPhotos}
+      />
     </main>
   );
 }
