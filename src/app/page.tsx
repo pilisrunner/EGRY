@@ -1,757 +1,1048 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
-import type { Session } from "@supabase/supabase-js";
-import { BudgetItem, UserRole, ViewerPermissions, WorkflowStage } from "../types/project";
-import { ExecutiveCockpit } from "../components/ExecutiveCockpit";
-import { ApprovalQueuePanel, QueueItem } from "../components/ApprovalQueuePanel";
-import { ContractorPortal } from "../components/ContractorPortal";
-import { ViewerPermissionsPanel, ViewerUserRow } from "../components/ViewerPermissionsPanel";
-import { PhotoJournalPanel } from "../components/PhotoJournalPanel";
-import { supabase } from "../lib/supabaseClient";
-import { getWorkflowStageLabel } from "../lib/metrics";
+import React, { useEffect, useMemo, useState } from "react";
+import { createClient } from "@supabase/supabase-js";
+import {
+  ApprovalQueueItem,
+  BudgetItem,
+  NavTab,
+  UserRole,
+  ViewerPermissions,
+  WorkflowStage,
+} from "@/types/project";
+import {
+  buildGmailUrl,
+  calculateCockpitSummary,
+  formatHuf,
+  isItemFresh,
+} from "@/lib/metrics";
 
-const INITIAL_ITEMS: BudgetItem[] = [
-  {
-    id: "item-gipszkarton",
-    title: "Gipszkartonozás & hanggátló aknafal",
-    roomName: "Általános / Közös",
-    tradeLayerName: "Falazás / Szárazépítészet",
-    contractorName: "Seres Csaba",
-    plannedGross: 4190505,
-    acceptedGross: 4190505,
-    paidGross: 4190505,
-    paymentMethod: "cash",
-    startDate: "2026-11-02",
-    endDate: "2026-12-06",
-    workflowStage: "paid",
-    pmReviewed: true,
-    qcApproved: true,
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
+const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
+const supabase =
+  supabaseUrl && supabaseAnonKey
+    ? createClient(supabaseUrl, supabaseAnonKey)
+    : null;
+
+const SHEETS_BUDGET_URL =
+  "https://docs.google.com/spreadsheets/d/1GEUDuNLeli9vuyrwn3INyTD6N33l3XSY6cPdHnd16Ic/edit";
+const SHEETS_INTERIOR_URL =
+  "https://drive.google.com/drive/search?q=EGRY%20J%C3%93ZSEF%2036";
+
+const STAGE_META: Record<
+  WorkflowStage,
+  { label: string; badgeClass: string }
+> = {
+  planned: {
+    label: "Tervezett",
+    badgeClass: "bg-slate-100 text-slate-700 border-slate-200",
   },
-  {
-    id: "item-nyilaszaro-beepit",
-    title: "Külső nyílászárók szállítása és beépítése",
-    roomName: "Nappali–Konyha",
-    tradeLayerName: "Nyílászárók",
-    contractorName: "Magyar Szilveszter (Innova 22)",
-    plannedGross: 952500,
-    acceptedGross: 952500,
-    paidGross: 0,
-    paymentMethod: null,
-    startDate: "2027-01-12",
-    endDate: "2027-01-18",
-    workflowStage: "owner_approved",
-    pmReviewed: true,
-    qcApproved: false,
+  quote_submitted: {
+    label: "Ajánlat beküldve",
+    badgeClass: "bg-sky-50 text-sky-700 border-sky-200",
   },
-  {
-    id: "item-aljzatkiegyenlites",
-    title: "Aljzatkiegyenlítés",
-    roomName: "Általános / Közös",
-    tradeLayerName: "Aljzat",
-    contractorName: "Szabó Áron",
-    plannedGross: 1319530,
-    acceptedGross: 1319530,
-    paidGross: 0,
-    paymentMethod: null,
-    startDate: "2027-01-20",
-    endDate: "2027-01-25",
-    workflowStage: "owner_approved",
-    pmReviewed: true,
-    qcApproved: false,
+  pm_reviewed: {
+    label: "Misi OK – Megrendelésre vár",
+    badgeClass: "bg-amber-50 text-amber-800 border-amber-200",
   },
-  {
-    id: "item-gepeszet-szerelveny",
-    title: "Gépészet (szerelvényezés és végszámla)",
-    roomName: "Fürdőszoba",
-    tradeLayerName: "Gépészet",
-    contractorName: "Nagy Gábor (Wema Épgép)",
-    plannedGross: 2232000,
-    acceptedGross: 2232000,
-    paidGross: 1300000,
-    paymentMethod: "transfer",
-    startDate: "2026-10-01",
-    endDate: "2027-02-05",
-    workflowStage: "in_progress",
-    pmReviewed: true,
-    qcApproved: false,
+  owner_approved: {
+    label: "Megrendelve",
+    badgeClass: "bg-indigo-50 text-indigo-700 border-indigo-200",
   },
-];
-
-const INITIAL_QUEUE: QueueItem[] = [];
-
-const INITIAL_VIEWERS: ViewerUserRow[] = [
-  {
-    userId: "v-designers",
-    fullName: "Debreczeni András & Oláh Ildikó",
-    email: "debrandr@gmail.com",
-    label: "Tervezők",
-    permissions: {
-      canViewWorkflows: true,
-      canViewPhotos: true,
-      canViewBlueprints: true,
-      canViewBudget: true,
-    },
+  in_progress: {
+    label: "Folyamatban",
+    badgeClass: "bg-blue-50 text-blue-700 border-blue-200",
   },
-  {
-    userId: "v-family",
-    fullName: "Lányok (Családtagok)",
-    email: "family@example.com",
-    label: "Család",
-    permissions: {
-      canViewWorkflows: true,
-      canViewPhotos: true,
-      canViewBlueprints: true,
-      canViewBudget: false,
-    },
+  completed_reported: {
+    label: "Készre jelentve – Átvételre vár",
+    badgeClass: "bg-orange-50 text-orange-800 border-orange-200",
   },
-];
+  qc_accepted_payment_ready: {
+    label: "Misi átvette – Kifizetésre kész",
+    badgeClass: "bg-teal-50 text-teal-800 border-teal-200",
+  },
+  paid: {
+    label: "Kifizetve",
+    badgeClass: "bg-emerald-50 text-emerald-800 border-emerald-200",
+  },
+};
 
-function parseContractorFromNotes(notes: string | null): string | null {
-  if (!notes) return null;
-  const firstSegment = notes.split("|")[0]?.trim();
-  return firstSegment || null;
-}
+const LAST_SEEN_KEY = "egry36_last_seen_iso";
 
-const VALID_ROLES: UserRole[] = ["co_owner", "pm", "contractor", "viewer"];
-
-export default function Egry36ProjectApp() {
-  const [session, setSession] = useState<Session | null>(null);
-  const [authLoading, setAuthLoading] = useState<boolean>(true);
-  const [email, setEmail] = useState<string>("");
-  const [password, setPassword] = useState<string>("");
-  const [authError, setAuthError] = useState<string | null>(null);
-  const [submittingAuth, setSubmittingAuth] = useState<boolean>(false);
-
+export default function EgryCockpitPage() {
+  const [activeTab, setActiveTab] = useState<NavTab>("overview");
   const [role, setRole] = useState<UserRole>("co_owner");
-  const [items, setItems] = useState<BudgetItem[]>(INITIAL_ITEMS);
-  const [queue, setQueue] = useState<QueueItem[]>(INITIAL_QUEUE);
-  const [viewers, setViewers] = useState<ViewerUserRow[]>(INITIAL_VIEWERS);
-  const [dataSourceLabel, setDataSourceLabel] = useState<string>("Alap mintaadatok");
-  const [actionBanner, setActionBanner] = useState<string | null>(null);
+  const [areaSqm, setAreaSqm] = useState<number>(73);
+  const [items, setItems] = useState<BudgetItem[]>([]);
+  const [queueItems, setQueueItems] = useState<ApprovalQueueItem[]>([]);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [onlyFresh, setOnlyFresh] = useState<boolean>(false);
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [stageFilter, setStageFilter] = useState<string>("all");
+  const [lastSeenIso, setLastSeenIso] = useState<string | null>(null);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
 
-  const fetchProjectData = useCallback(async (userId: string) => {
-    if (!supabase) return;
+  const [viewerPerms, setViewerPerms] = useState<ViewerPermissions>({
+    canViewWorkflows: true,
+    canViewPhotos: true,
+    canViewBlueprints: true,
+    canViewBudget: false,
+  });
 
-    const { data: profileData } = await supabase
-      .from("profiles")
-      .select("role")
-      .eq("id", userId)
-      .maybeSingle();
-
-    if (profileData?.role && VALID_ROLES.includes(profileData.role as UserRole)) {
-      setRole(profileData.role as UserRole);
-    }
-
-    const [{ data: dbItems, error: itemsError }, { data: dbPayments }] = await Promise.all([
-      supabase
-        .from("budget_items")
-        .select(
-          "id, title, total_gross, planned_gross, workflow_stage, pm_qc_approved_at, owner_approved_at, completion_date, notes, rooms(name), trade_layers(name)"
-        )
-        .order("sheet_row_number", { ascending: true }),
-      supabase
-        .from("payments")
-        .select("budget_item_id, amount_gross, method, payment_date"),
-    ]);
-
-    const paidByItem = new Map<string, { sum: number; lastMethod: "transfer" | "cash" | null }>();
-    if (dbPayments) {
-      for (const p of dbPayments) {
-        if (!p.budget_item_id) continue;
-        const key = String(p.budget_item_id);
-        const prev = paidByItem.get(key) ?? { sum: 0, lastMethod: null };
-        const method =
-          p.method === "cash" || p.method === "transfer" ? p.method : prev.lastMethod;
-        paidByItem.set(key, {
-          sum: prev.sum + (Number(p.amount_gross) || 0),
-          lastMethod: method,
-        });
-      }
-    }
-
-    if (!itemsError && dbItems && dbItems.length > 0) {
-      const mappedItems: BudgetItem[] = dbItems.map((row) => {
-        const roomObj = Array.isArray(row.rooms) ? row.rooms[0] : row.rooms;
-        const tradeObj = Array.isArray(row.trade_layers)
-          ? row.trade_layers[0]
-          : row.trade_layers;
-        const totalGross = Number(row.total_gross) || 0;
-        const plannedGross = Number(row.planned_gross) || totalGross;
-        const stage = (row.workflow_stage || "planned") as WorkflowStage;
-        const paymentAgg = paidByItem.get(String(row.id));
-        const paidGross =
-          paymentAgg && paymentAgg.sum > 0
-            ? paymentAgg.sum
-            : stage === "paid"
-            ? totalGross
-            : 0;
-
-        return {
-          id: String(row.id),
-          title: String(row.title),
-          roomName: roomObj?.name ? String(roomObj.name) : "Általános / Közös",
-          tradeLayerName: tradeObj?.name ? String(tradeObj.name) : "Általános",
-          contractorName: parseContractorFromNotes(row.notes),
-          plannedGross,
-          acceptedGross: totalGross,
-          paidGross,
-          paymentMethod: paymentAgg?.lastMethod ?? (stage === "paid" ? "cash" : null),
-          startDate: null,
-          endDate: row.completion_date ? String(row.completion_date) : null,
-          workflowStage: stage,
-          pmReviewed: Boolean(row.pm_qc_approved_at || row.owner_approved_at),
-          qcApproved: Boolean(row.pm_qc_approved_at),
-        };
-      });
-
-      setItems(mappedItems);
-      setDataSourceLabel("Supabase (budget_items)");
-    }
-
-    const { data: dbQueue, error: queueError } = await supabase
-      .from("approval_queue")
-      .select("id, queue_type, payload, discrepancy_note, created_at")
-      .eq("status", "pending")
-      .order("created_at", { ascending: false });
-
-    if (!queueError && dbQueue) {
-      const mappedQueue: QueueItem[] = dbQueue.map((q) => {
-        const payloadObj =
-          q.payload && typeof q.payload === "object"
-            ? (q.payload as Record<string, unknown>)
-            : {};
-        const parsedObj =
-          payloadObj.parsed && typeof payloadObj.parsed === "object"
-            ? (payloadObj.parsed as Record<string, unknown>)
-            : null;
-        const mappedObj =
-          payloadObj.mapped && typeof payloadObj.mapped === "object"
-            ? (payloadObj.mapped as Record<string, unknown>)
-            : null;
-
-        const title =
-          (typeof mappedObj?.title === "string" && mappedObj.title) ||
-          (typeof payloadObj.title === "string" && payloadObj.title) ||
-          `Várólistás tétel (${String(q.queue_type)})`;
-
-        const rawAmount =
-          parsedObj?.amount_gross ?? mappedObj?.total_gross ?? payloadObj.amount_gross;
-        const amountGross =
-          typeof rawAmount === "number" && !Number.isNaN(rawAmount) ? rawAmount : null;
-
-        return {
-          id: String(q.id),
-          queueType: (q.queue_type as QueueItem["queueType"]) || "gmail_quote",
-          title,
-          contractorName:
-            typeof parsedObj?.beneficiary_name === "string"
-              ? parsedObj.beneficiary_name
-              : null,
-          amountGross,
-          discrepancyNote: q.discrepancy_note ? String(q.discrepancy_note) : null,
-          createdAt: q.created_at
-            ? String(q.created_at).slice(0, 10)
-            : new Date().toISOString().slice(0, 10),
-        };
-      });
-
-      setQueue(mappedQueue);
-    }
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    if (!supabase) {
-      setAuthLoading(false);
-      return;
-    }
-
-    supabase.auth.getSession().then(({ data }) => {
-      if (!active) return;
-      setSession(data.session ?? null);
-      setAuthLoading(false);
-    });
-
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-      if (!active) return;
-      setSession(nextSession ?? null);
-      setAuthLoading(false);
-    });
-
-    return () => {
-      active = false;
-      subscription.unsubscribe();
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!supabase || !session?.user) {
-      setItems(INITIAL_ITEMS);
-      setQueue(INITIAL_QUEUE);
-      setDataSourceLabel("Alap mintaadatok");
-      return;
-    }
-
-    fetchProjectData(session.user.id);
-  }, [session, fetchProjectData]);
-
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!supabase) {
-      setAuthError("Hiányzik a Supabase kliens konfigurációja.");
-      return;
-    }
-    setSubmittingAuth(true);
-    setAuthError(null);
-    const { error } = await supabase.auth.signInWithPassword({
-      email: email.trim(),
-      password,
-    });
-    setSubmittingAuth(false);
-    if (error) {
-      setAuthError("Hibás e-mail-cím vagy jelszó.");
-    }
+  const showToast = (msg: string) => {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg(null), 3500);
   };
 
-  const handleLogout = async () => {
-    if (!supabase) return;
-    await supabase.auth.signOut();
-  };
+  useEffect(() => {
+    const saved =
+      typeof window !== "undefined"
+        ? window.localStorage.getItem(LAST_SEEN_KEY)
+        : null;
+    setLastSeenIso(saved);
+  }, []);
 
-  const handleTransitionStage = async (itemId: string, nextStage: WorkflowStage) => {
+  const markAllAsSeen = () => {
     const nowIso = new Date().toISOString();
-    setItems((prev) =>
-      prev.map((item) =>
-        item.id === itemId
-          ? {
-              ...item,
-              workflowStage: nextStage,
-              pmReviewed: nextStage === "pm_reviewed" ? true : item.pmReviewed,
-              qcApproved:
-                nextStage === "qc_accepted_payment_ready" ? true : item.qcApproved,
-            }
-          : item
-      )
-    );
-    setActionBanner(null);
-
-    if (!supabase || !session?.user) return;
-
-    const updates: Record<string, unknown> = {
-      workflow_stage: nextStage,
-      updated_at: nowIso,
-    };
-    if (nextStage === "owner_approved") {
-      updates.owner_approved_at = nowIso;
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(LAST_SEEN_KEY, nowIso);
     }
-    if (nextStage === "qc_accepted_payment_ready") {
-      updates.pm_qc_approved_at = nowIso;
-    }
-
-    const { error } = await supabase
-      .from("budget_items")
-      .update(updates)
-      .eq("id", itemId);
-
-    if (error) {
-      setActionBanner(`Hiba a státuszfrissítéskor: ${error.message}`);
-    } else {
-      setActionBanner(`Állapot frissítve: ${getWorkflowStageLabel(nextStage)}.`);
-    }
-
-    await fetchProjectData(session.user.id);
+    setLastSeenIso(nowIso);
+    showToast("Minden jelenlegi tétel olvasottnak jelölve.");
   };
 
-  const handleMarkCashPaid = async (itemId: string) => {
+  useEffect(() => {
+    async function loadData() {
+      setLoading(true);
+      if (!supabase) {
+        setLoading(false);
+        return;
+      }
+
+      const [budgetRes, queueRes] = await Promise.all([
+        supabase
+          .from("budget_items")
+          .select("*")
+          .order("sheet_row_id", { ascending: true, nullsFirst: false }),
+        supabase
+          .from("approval_queue")
+          .select("*")
+          .eq("status", "pending")
+          .order("created_at", { ascending: false }),
+      ]);
+
+      if (budgetRes.data) {
+        const mapped: BudgetItem[] = budgetRes.data.map((row: Record<string, unknown>) => ({
+          id: String(row.id),
+          sheetRowId: (row.sheet_row_id as number | null) ?? null,
+          title: String(row.title || "Névtelen tétel"),
+          roomName: String(row.room_name || "Általános / Közös"),
+          tradeLayerName: String(row.trade_layer_name || "Általános"),
+          contractorName: (row.contractor_name as string | null) ?? null,
+          plannedGross: Number(row.planned_gross || 0),
+          acceptedGross: Number(row.accepted_gross || row.total_gross || 0),
+          paidGross: Number(row.paid_gross || 0),
+          paymentMethod: (row.payment_method as "transfer" | "cash" | null) ?? null,
+          startDate: (row.start_date as string | null) ?? null,
+          endDate: (row.completion_date as string | null) ?? null,
+          workflowStage: (row.workflow_stage as WorkflowStage) || "planned",
+          pmReviewed: Boolean(row.pm_reviewed),
+          qcApproved: Boolean(row.qc_approved),
+          gmailMessageId: (row.gmail_message_id as string | null) ?? null,
+          gmailThreadId: (row.gmail_thread_id as string | null) ?? null,
+          emailSubject: (row.email_subject as string | null) ?? null,
+          senderEmail: (row.sender_email as string | null) ?? null,
+          notes: (row.notes as string | null) ?? null,
+          createdAt: (row.created_at as string | null) ?? null,
+          updatedAt: (row.updated_at as string | null) ?? null,
+        }));
+        setItems(mapped);
+      }
+
+      if (queueRes.data) {
+        const mappedQ: ApprovalQueueItem[] = queueRes.data.map(
+          (row: Record<string, unknown>) => {
+            const payload = (row.extracted_payload as Record<string, unknown>) || {};
+            return {
+              id: String(row.id),
+              queueType:
+                (row.queue_type as ApprovalQueueItem["queueType"]) ||
+                "gmail_quote",
+              title: String(
+                payload.title || row.summary || "Beérkezett várólistás elem"
+              ),
+              contractorName:
+                (payload.contractor_name as string | null) ?? null,
+              senderEmail: (payload.sender_email as string | null) ?? null,
+              emailSubject: (payload.email_subject as string | null) ?? null,
+              gmailMessageId:
+                (payload.gmail_message_id as string | null) ?? null,
+              gmailThreadId:
+                (payload.gmail_thread_id as string | null) ?? null,
+              amountGross:
+                payload.amount_gross !== undefined
+                  ? Number(payload.amount_gross)
+                  : null,
+              summary: String(
+                payload.summary || row.discrepancy_note || "Ellenőrzésre vár"
+              ),
+              discrepancyNote: (row.discrepancy_note as string | null) ?? null,
+              matchedBudgetItemId:
+                (row.matched_budget_item_id as string | null) ?? null,
+              status: "pending",
+              createdAt: String(row.created_at || new Date().toISOString()),
+            };
+          }
+        );
+        setQueueItems(mappedQ);
+      }
+      setLoading(false);
+    }
+
+    loadData();
+  }, []);
+
+  const summary = useMemo(
+    () => calculateCockpitSummary(items, areaSqm),
+    [items, areaSqm]
+  );
+
+  const freshBudgetCount = useMemo(
+    () =>
+      items.filter((i) =>
+        isItemFresh(i.updatedAt || i.createdAt, lastSeenIso)
+      ).length,
+    [items, lastSeenIso]
+  );
+
+  const freshQueueCount = useMemo(
+    () =>
+      queueItems.filter((q) => isItemFresh(q.createdAt, lastSeenIso)).length,
+    [queueItems, lastSeenIso]
+  );
+
+  const filteredItems = useMemo(() => {
+    return items.filter((item) => {
+      if (role === "contractor" && item.contractorName !== "Seres Csaba") {
+        return false;
+      }
+      if (
+        onlyFresh &&
+        !isItemFresh(item.updatedAt || item.createdAt, lastSeenIso)
+      ) {
+        return false;
+      }
+      if (stageFilter !== "all" && item.workflowStage !== stageFilter) {
+        return false;
+      }
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase();
+        const hay = `${item.title} ${item.contractorName || ""} ${item.roomName} ${item.tradeLayerName}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [items, role, onlyFresh, lastSeenIso, stageFilter, searchQuery]);
+
+  const handleStageChange = async (
+    itemId: string,
+    nextStage: WorkflowStage,
+    markPaidFull = false
+  ) => {
     const target = items.find((i) => i.id === itemId);
     if (!target) return;
-
-    const targetTotal = target.acceptedGross || target.plannedGross;
-    const remainingAmount = Math.max(0, targetTotal - target.paidGross);
-    const paymentAmount = remainingAmount > 0 ? remainingAmount : targetTotal;
+    const newPaid = markPaidFull
+      ? Math.max(target.acceptedGross, target.plannedGross)
+      : target.paidGross;
 
     setItems((prev) =>
-      prev.map((item) =>
-        item.id === itemId
+      prev.map((i) =>
+        i.id === itemId
           ? {
-              ...item,
-              paidGross: targetTotal,
-              paymentMethod: "cash",
-              workflowStage: "paid",
+              ...i,
+              workflowStage: nextStage,
+              paidGross: newPaid,
+              updatedAt: new Date().toISOString(),
             }
-          : item
+          : i
       )
     );
-    setActionBanner(null);
 
-    if (!supabase || !session?.user) return;
-
-    const today = new Date().toISOString().slice(0, 10);
-
-    const { error: paymentError } = await supabase.from("payments").insert({
-      budget_item_id: itemId,
-      amount_gross: paymentAmount,
-      payment_date: today,
-      method: "cash",
-      payment_type: "final",
-      source: "manual_cash",
-      verified_by_owner: true,
-    });
-
-    if (paymentError) {
-      setActionBanner(`Hiba a kifizetés rögzítésekor: ${paymentError.message}`);
-      await fetchProjectData(session.user.id);
-      return;
-    }
-
-    const { error: itemUpdateError } = await supabase
-      .from("budget_items")
-      .update({
-        workflow_stage: "paid",
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", itemId);
-
-    if (itemUpdateError) {
-      setActionBanner(
-        `Kifizetés rögzítve, de a tétel státuszfrissítése hibázott: ${itemUpdateError.message}`
-      );
-    } else {
-      setActionBanner(`Kifizetés rögzítve (${target.title}) – státusz: Kifizetve.`);
-    }
-
-    await fetchProjectData(session.user.id);
-  };
-
-  const handleApproveQueue = async (queueId: string) => {
-    const target = queue.find((q) => q.id === queueId);
-    setQueue((prev) => prev.filter((q) => q.id !== queueId));
-    setActionBanner(null);
-
-    if (!supabase || !session?.user) return;
-
-    const { data: queueRow } = await supabase
-      .from("approval_queue")
-      .select("id, queue_type, matched_budget_item_id, payload")
-      .eq("id", queueId)
-      .maybeSingle();
-
-    const { error: updateQueueError } = await supabase
-      .from("approval_queue")
-      .update({
-        status: "approved",
-        resolved_at: new Date().toISOString(),
-        resolved_by: session.user.id,
-      })
-      .eq("id", queueId);
-
-    if (updateQueueError) {
-      setActionBanner(`Hiba a jóváhagyás mentésekor: ${updateQueueError.message}`);
-      await fetchProjectData(session.user.id);
-      return;
-    }
-
-    const payloadObj =
-      queueRow?.payload && typeof queueRow.payload === "object"
-        ? (queueRow.payload as Record<string, unknown>)
-        : {};
-    const mappedObj =
-      payloadObj.mapped && typeof payloadObj.mapped === "object"
-        ? (payloadObj.mapped as Record<string, unknown>)
-        : {};
-
-    const grossAmount =
-      typeof mappedObj.total_gross === "number"
-        ? mappedObj.total_gross
-        : target?.amountGross ?? null;
-
-    if (queueRow?.matched_budget_item_id) {
-      const updates: Record<string, unknown> = {
-        updated_at: new Date().toISOString(),
-      };
-      if (typeof grossAmount === "number" && grossAmount > 0) {
-        updates.total_gross = grossAmount;
-      }
-      if (queueRow.queue_type === "gmail_completion") {
-        updates.workflow_stage = "completed_reported";
-      } else if (queueRow.queue_type === "gmail_quote") {
-        updates.workflow_stage = "quote_submitted";
-      }
-
+    if (supabase) {
       await supabase
         .from("budget_items")
-        .update(updates)
-        .eq("id", queueRow.matched_budget_item_id);
-
-      setActionBanner("Jóváhagyva és átvezetve a meglévő tételre.");
-    } else if (
-      queueRow &&
-      (queueRow.queue_type === "gmail_quote" || queueRow.queue_type === "gmail_completion")
-    ) {
-      const itemTitle =
-        (typeof mappedObj.title === "string" && mappedObj.title) ||
-        target?.title ||
-        "Jóváhagyott Gmail tétel";
-
-      await supabase.from("budget_items").insert({
-        title: itemTitle,
-        total_gross: typeof grossAmount === "number" && grossAmount > 0 ? grossAmount : 0,
-        planned_gross: typeof grossAmount === "number" && grossAmount > 0 ? grossAmount : 0,
-        workflow_stage:
-          queueRow.queue_type === "gmail_completion"
-            ? "completed_reported"
-            : "quote_submitted",
-        notes: target?.contractorName
-          ? `${target.contractorName} | Gmail várólistából`
-          : "Gmail várólistából",
-      });
-
-      setActionBanner("Jóváhagyva és felvéve a költségvetésbe.");
+        .update({
+          workflow_stage: nextStage,
+          paid_gross: newPaid,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", itemId);
     }
-
-    await fetchProjectData(session.user.id);
+    showToast(`Státusz frissítve: ${STAGE_META[nextStage].label}`);
   };
 
-  const handleRejectQueue = async (queueId: string) => {
-    setQueue((prev) => prev.filter((q) => q.id !== queueId));
-    setActionBanner(null);
-
-    if (!supabase || !session?.user) return;
-
-    const { error } = await supabase
-      .from("approval_queue")
-      .update({
-        status: "rejected",
-        resolved_at: new Date().toISOString(),
-        resolved_by: session.user.id,
-      })
-      .eq("id", queueId);
-
-    if (error) {
-      setActionBanner(`Hiba az elutasítás mentésekor: ${error.message}`);
-    } else {
-      setActionBanner("Várólistás elem elutasítva / félretéve.");
-    }
-
-    await fetchProjectData(session.user.id);
-  };
-
-  const handleReportCompletion = async (itemId: string, note: string) => {
-    const targetItem = items.find((i) => i.id === itemId);
-    setItems((prev) =>
-      prev.map((item) =>
-        item.id === itemId
-          ? { ...item, workflowStage: "completed_reported" }
-          : item
-      )
-    );
-    setQueue((prev) => [
-      {
-        id: `q-${Date.now()}`,
-        queueType: "gmail_completion",
-        title: `Készre jelentés: ${targetItem?.title ?? itemId}`,
-        contractorName: targetItem?.contractorName ?? "Mester",
-        amountGross: targetItem
-          ? Math.max(0, (targetItem.acceptedGross || targetItem.plannedGross) - targetItem.paidGross)
-          : null,
-        discrepancyNote: note || "Mester készre jelentette – Misi műszaki átvételére vár.",
-        createdAt: new Date().toISOString().slice(0, 10),
-      },
-      ...prev,
-    ]);
-
-    if (!supabase || !session?.user) return;
-
-    await supabase
-      .from("budget_items")
-      .update({
-        workflow_stage: "completed_reported",
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", itemId);
-  };
-
-  const handleToggleViewerPerm = (
-    userId: string,
-    key: keyof ViewerPermissions,
-    value: boolean
+  const handleQueueDecision = async (
+    queueId: string,
+    decision: "approved" | "rejected"
   ) => {
-    setViewers((prev) =>
-      prev.map((v) =>
-        v.userId === userId
-          ? { ...v, permissions: { ...v.permissions, [key]: value } }
-          : v
-      )
+    setQueueItems((prev) => prev.filter((q) => q.id !== queueId));
+    if (supabase) {
+      await supabase
+        .from("approval_queue")
+        .update({ status: decision })
+        .eq("id", queueId);
+    }
+    showToast(
+      decision === "approved"
+        ? "Várólistás elem jóváhagyva."
+        : "Várólistás elem elvetve."
     );
   };
 
-  if (authLoading) {
-    return (
-      <main className="mx-auto max-w-md p-8 text-center text-sm text-slate-500">
-        Bejelentkezési állapot ellenőrzése...
-      </main>
-    );
-  }
+  const exportCsv = () => {
+    const headers = [
+      "Sor",
+      "Tétel",
+      "Helyiség",
+      "Szakág",
+      "Vállalkozó",
+      "Tervezett (Ft)",
+      "Elfogadott (Ft)",
+      "Kifizetett (Ft)",
+      "Státusz",
+    ];
+    const rows = filteredItems.map((i) => [
+      i.sheetRowId ?? "",
+      `"${i.title.replace(/"/g, '""')}"`,
+      `"${i.roomName}"`,
+      `"${i.tradeLayerName}"`,
+      `"${i.contractorName || ""}"`,
+      i.plannedGross,
+      i.acceptedGross,
+      i.paidGross,
+      STAGE_META[i.workflowStage].label,
+    ]);
+    const csv = [headers.join(";"), ...rows.map((r) => r.join(";"))].join("\n");
+    const blob = new Blob(["\uFEFF" + csv], {
+      type: "text/csv;charset=utf-8;",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `egry36_koltsegvetes_${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+  };
 
-  if (!session) {
-    return (
-      <main className="mx-auto flex min-h-[70vh] max-w-md items-center p-4">
-        <form
-          onSubmit={handleLogin}
-          className="w-full space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
-        >
-          <div>
-            <h1 className="text-lg font-semibold text-slate-900">EGRY 36 • Bejelentkezés</h1>
-            <p className="text-xs text-slate-500">
-              Lépj be a Supabase fiókoddal az élő projektadatok eléréséhez.
-            </p>
-          </div>
-
-          <div className="space-y-1">
-            <label className="block text-xs font-medium text-slate-700">E-mail-cím</label>
-            <input
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
-              placeholder="nev@pelda.hu"
-            />
-          </div>
-
-          <div className="space-y-1">
-            <label className="block text-xs font-medium text-slate-700">Jelszó</label>
-            <input
-              type="password"
-              required
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
-              placeholder="••••••••"
-            />
-          </div>
-
-          {authError && (
-            <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">{authError}</p>
-          )}
-
-          <button
-            type="submit"
-            disabled={submittingAuth}
-            className="w-full rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white transition hover:bg-slate-800 disabled:opacity-50"
-          >
-            {submittingAuth ? "Belépés..." : "Bejelentkezés"}
-          </button>
-        </form>
-      </main>
-    );
-  }
-
-  const activeViewer = viewers[1];
+  const canSeeBudget =
+    role === "co_owner" ||
+    role === "pm" ||
+    (role === "viewer" && viewerPerms.canViewBudget);
 
   return (
-    <main className="mx-auto max-w-6xl space-y-6 p-4 md:p-8">
-      <header className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-900 px-4 py-3 text-white">
-        <div className="text-sm font-semibold">
-          EGRY 36 • Felújítás Menedzsment (MVP) •{" "}
-          <span className="font-normal text-emerald-300">{dataSourceLabel}</span>
-          {session.user.email && (
-            <span className="ml-2 font-normal text-slate-400">({session.user.email})</span>
-          )}
+    <div className="min-h-screen bg-[#F7F6F2] text-slate-900 pb-24 md:pb-12">
+      {/* Toast értesítés */}
+      {toastMsg && (
+        <div className="fixed bottom-20 md:bottom-6 right-6 z-50 rounded-xl bg-slate-900 text-white px-4 py-3 text-sm font-medium shadow-lg border border-slate-700">
+          {toastMsg}
         </div>
-        <div className="flex flex-wrap items-center gap-1.5 text-xs">
-          {(
-            [
-              ["co_owner", "Tulajdonos (Péter / Rita)"],
-              ["pm", "Projektvezető (Misi)"],
-              ["contractor", "Mester Portál"],
-              ["viewer", "Nézegető (Család)"],
-            ] as [UserRole, string][]
-          ).map(([r, label]) => (
-            <button
-              key={r}
-              type="button"
-              onClick={() => setRole(r)}
-              className={`rounded-lg px-3 py-1.5 font-medium transition ${
-                role === r ? "bg-white text-slate-900" : "bg-slate-800 text-slate-300 hover:bg-slate-700"
-              }`}
+      )}
+
+      {/* Felső fejléc */}
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200/80">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-slate-900 text-amber-50 flex items-center justify-center font-semibold tracking-tight text-sm">
+              E36
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h1 className="font-semibold text-slate-900 tracking-tight text-base sm:text-lg">
+                  EGRY 36 • Projekt Cockpit
+                </h1>
+                <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  v2.3 Élő
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 hidden sm:block">
+                1111 Budapest, Egry József u. 36. 7/3 • {areaSqm} m²
+              </p>
+            </div>
+          </div>
+
+          {/* Frissesség + Szerepkör-váltó */}
+          <div className="flex items-center gap-2 sm:gap-3">
+            {(freshBudgetCount > 0 || freshQueueCount > 0) && (
+              <button
+                onClick={markAllAsSeen}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100 transition"
+                title="Minden új tétel megtekintettnek jelölése"
+              >
+                <span className="w-2 h-2 rounded-full bg-sky-500 animate-pulse" />
+                <span>
+                  {freshBudgetCount + freshQueueCount} új
+                </span>
+              </button>
+            )}
+
+            <select
+              value={role}
+              onChange={(e) => setRole(e.target.value as UserRole)}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs sm:text-sm font-medium text-slate-800 shadow-sm focus:outline-none focus:ring-2 focus:ring-slate-900"
             >
-              {label}
-            </button>
-          ))}
-          <button
-            type="button"
-            onClick={handleLogout}
-            className="ml-1 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 font-medium text-rose-300 transition hover:bg-slate-700"
-          >
-            Kijelentkezés
-          </button>
+              <option value="co_owner">Tulajdonos (Péter / Rita)</option>
+              <option value="pm">Projektvezető (Misi)</option>
+              <option value="contractor">Mester Portál (Seres Csaba)</option>
+              <option value="viewer">Nézegető (Tervező / Család)</option>
+            </select>
+          </div>
         </div>
+
+        {/* Asztali 5 fő menüpont */}
+        <nav className="hidden md:block border-t border-slate-100 bg-white">
+          <div className="max-w-7xl mx-auto px-6 flex items-center gap-1">
+            {[
+              {
+                id: "overview" as NavTab,
+                label: "1. Áttekintés",
+                badge: queueItems.length,
+              },
+              {
+                id: "budget" as NavTab,
+                label: "2. Költségvetés & Táblák",
+                badge: freshBudgetCount,
+              },
+              {
+                id: "execution" as NavTab,
+                label: "3. Kivitelezés & Hibalista",
+                badge: 0,
+              },
+              {
+                id: "market" as NavTab,
+                label: "4. Piaci Benchmark & Szemle",
+                badge: 0,
+              },
+              {
+                id: "settings" as NavTab,
+                label: "5. Beállítások & Jogosultságok",
+                badge: 0,
+              },
+            ].map((tab) => {
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`relative px-4 py-3 text-sm font-medium transition flex items-center gap-2 border-b-2 ${
+                    active
+                      ? "border-slate-900 text-slate-900"
+                      : "border-transparent text-slate-500 hover:text-slate-800"
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  {tab.badge > 0 && (
+                    <span
+                      className={`px-1.5 py-0.5 text-[11px] font-semibold rounded-full ${
+                        active
+                          ? "bg-slate-900 text-white"
+                          : "bg-sky-100 text-sky-800"
+                      }`}
+                    >
+                      {tab.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </nav>
       </header>
 
-      {actionBanner && (
-        <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-800">
-          <span>{actionBanner}</span>
-          <button
-            type="button"
-            onClick={() => setActionBanner(null)}
-            className="text-emerald-700 underline"
-          >
-            Bezárás
-          </button>
-        </div>
-      )}
+      {/* Fő tartalom */}
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 space-y-6">
+        {/* MENÜ 1: ÁTTEKINTÉS (HELIKOPTER-NÉZET) */}
+        {activeTab === "overview" && (
+          <div className="space-y-6">
+            {/* Pénzügyi KPI kártyák (Ft + Ft/m²) */}
+            {canSeeBudget ? (
+              <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                {[
+                  {
+                    title: "Tervezett keret",
+                    amount: summary.plannedTotal,
+                    perSqm: summary.plannedPerSqm,
+                    accent: "text-slate-900",
+                  },
+                  {
+                    title: "Elfogadott ajánlatok",
+                    amount: summary.acceptedTotal,
+                    perSqm: summary.acceptedPerSqm,
+                    accent: "text-indigo-700",
+                  },
+                  {
+                    title: "Ténylegesen kifizetve",
+                    amount: summary.paidTotal,
+                    perSqm: summary.paidPerSqm,
+                    accent: "text-emerald-700",
+                  },
+                  {
+                    title: "Fennmaradó hátralék",
+                    amount: summary.remainingTotal,
+                    perSqm: summary.remainingPerSqm,
+                    accent: "text-amber-700",
+                  },
+                ].map((kpi) => (
+                  <div
+                    key={kpi.title}
+                    className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs"
+                  >
+                    <p className="text-xs font-medium uppercase tracking-wider text-slate-500">
+                      {kpi.title}
+                    </p>
+                    <p
+                      className={`mt-2 text-2xl font-semibold tabular-nums tracking-tight ${kpi.accent}`}
+                    >
+                      {formatHuf(kpi.amount)}
+                    </p>
+                    <div className="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600">
+                      <span>Egységár ({areaSqm} m²):</span>
+                      <span className="font-semibold tabular-nums">
+                        {formatHuf(kpi.perSqm)}/m²
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </section>
+            ) : (
+              <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-sm text-amber-900">
+                A pénzügyi mutatók ebben a szerepkörben el vannak rejtve.
+              </div>
+            )}
 
-      {role === "contractor" ? (
-        <ContractorPortal
-          contractorName="Nagy Gábor (Wema Épgép)"
-          tradeLayerName="Gépészet"
-          assignedItems={items.filter((i) => i.contractorName?.includes("Nagy Gábor"))}
-          onStartWork={(itemId) => handleTransitionStage(itemId, "in_progress")}
-          onReportCompletion={handleReportCompletion}
-        />
-      ) : (
-        <>
-          {(role !== "viewer" || activeViewer.permissions.canViewBudget) && (
-            <ExecutiveCockpit
-              items={items}
-              role={role}
-              defaultAreaSqm={73}
-              onTransitionStage={handleTransitionStage}
-              onMarkCashPaid={role === "co_owner" ? handleMarkCashPaid : undefined}
-            />
-          )}
+            {/* Jóváhagyási várólista eredeti Gmail linkekkel */}
+            {(role === "co_owner" || role === "pm") && (
+              <section className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-semibold text-slate-900">
+                      Jóváhagyási várólista ({queueItems.length})
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Gmailből és szinkronból érkező jelölt tételek – egy kattintással megnyitható az eredeti e-mail
+                    </p>
+                  </div>
+                </div>
 
-          {role === "viewer" && !activeViewer.permissions.canViewBudget && (
-            <div className="rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-600">
-              Nézegetői mód: A pénzügyi és költségvetési adatok rejtve vannak. A munkafolyamatok és fotók elérhetők.
+                {queueItems.length === 0 ? (
+                  <p className="text-sm text-slate-500 py-4">
+                    Nincs függőben lévő jóváhagyási elem.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {queueItems.slice(0, 8).map((q) => {
+                      const fresh = isItemFresh(q.createdAt, lastSeenIso);
+                      const gmailHref = buildGmailUrl({
+                        messageId: q.gmailMessageId,
+                        threadId: q.gmailThreadId,
+                        subject: q.emailSubject || q.title,
+                        senderEmail: q.senderEmail,
+                        fallbackQuery: q.contractorName || q.title,
+                      });
+                      return (
+                        <div
+                          key={q.id}
+                          className={`rounded-xl border p-4 flex flex-col justify-between gap-3 transition ${
+                            fresh
+                              ? "border-sky-300 bg-sky-50/40"
+                              : "border-slate-200 bg-slate-50/50"
+                          }`}
+                        >
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                {fresh && (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide bg-sky-600 text-white">
+                                    ÚJ
+                                  </span>
+                                )}
+                                <span className="text-xs font-medium text-slate-600">
+                                  {q.contractorName || q.senderEmail || "Gmail"}
+                                </span>
+                              </div>
+                              {q.amountGross !== null && (
+                                <span className="text-sm font-semibold tabular-nums text-slate-900">
+                                  {formatHuf(q.amountGross)}
+                                </span>
+                              )}
+                            </div>
+                            <h3 className="text-sm font-semibold text-slate-900">
+                              {q.title}
+                            </h3>
+                            <p className="text-xs text-slate-600 line-clamp-2">
+                              {q.summary}
+                            </p>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200/70">
+                            <a
+                              href={gmailHref}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:text-blue-900 underline underline-offset-2"
+                            >
+                              <span>Eredeti e-mail ↗</span>
+                            </a>
+                            <div className="flex items-center gap-2">
+                              <button
+                                onClick={() =>
+                                  handleQueueDecision(q.id, "rejected")
+                                }
+                                className="px-2.5 py-1 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-200/70"
+                              >
+                                Elvetés
+                              </button>
+                              <button
+                                onClick={() =>
+                                  handleQueueDecision(q.id, "approved")
+                                }
+                                className="px-3 py-1 rounded-lg text-xs font-medium bg-slate-900 text-white hover:bg-slate-800"
+                              >
+                                Jóváhagyás
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* Épp futó és várakozó feladatok summary */}
+            <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs space-y-3">
+                <h2 className="text-base font-semibold text-slate-900">
+                  Épp futó munkafázisok ({summary.runningItems.length})
+                </h2>
+                <div className="divide-y divide-slate-100">
+                  {summary.runningItems.map((item) => (
+                    <div
+                      key={item.id}
+                      className="py-2.5 flex items-center justify-between gap-3"
+                    >
+                      <div>
+                        <p className="text-sm font-medium text-slate-900">
+                          {item.title}
+                        </p>
+                        <p className="text-xs text-slate-500">
+                          {item.contractorName || "Nincs mester"} •{" "}
+                          {STAGE_META[item.workflowStage].label}
+                        </p>
+                      </div>
+                      {canSeeBudget && (
+                        <span className="text-sm font-semibold tabular-nums text-slate-800">
+                          {formatHuf(item.acceptedGross || item.plannedGross)}
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs space-y-3">
+                <h2 className="text-base font-semibold text-slate-900">
+                  Várakozó / Előkészítés alatt ({summary.pendingItems.length})
+                </h2>
+                <div className="divide-y divide-slate-100">
+                  {summary.pendingItems.slice(0, 7).map((item) => (
+                    <div
+                      key={item.id}
+                      className="py-2.5 flex items-center justify-between gap-3"
+                    >
+                      <div>
+                        <p className="text-sm font-medium text-slate-900">
+                          {item.title}
+                        </p>
+                        <p className="text-xs text-slate-500">
+                          {item.contractorName || "Tervezés / Beszerzés"} •{" "}
+                          {STAGE_META[item.workflowStage].label}
+                        </p>
+                      </div>
+                      {canSeeBudget && (
+                        <span className="text-sm font-semibold tabular-nums text-slate-800">
+                          {formatHuf(item.acceptedGross || item.plannedGross)}
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </section>
+          </div>
+        )}
+
+        {/* MENÜ 2: KÖLTSÉGVETÉS & TÁBLÁK (GOOGLE SHEETS + ÉLŐ SUPABASE TÁBLA) */}
+        {activeTab === "budget" && (
+          <div className="space-y-4">
+            {/* Közvetlen táblázat-elérés sáv */}
+            <div className="bg-white rounded-2xl border border-slate-200/90 p-4 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  Teljes Költségvetés & Élő Adattáblák
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Kétirányú szinkronban a Google Sheets munkafüzetekkel
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <a
+                  href={SHEETS_BUDGET_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-3 py-2 rounded-xl text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 transition"
+                >
+                  Google Sheets: Egry 36 felújítás ↗
+                </a>
+                <a
+                  href={SHEETS_INTERIOR_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-3 py-2 rounded-xl text-xs font-semibold bg-teal-50 text-teal-800 border border-teal-200 hover:bg-teal-100 transition"
+                >
+                  Google Sheets: Anyaglista ↗
+                </a>
+                <button
+                  onClick={exportCsv}
+                  className="px-3 py-2 rounded-xl text-xs font-semibold bg-slate-900 text-white hover:bg-slate-800 transition"
+                >
+                  Élő tábla export (CSV)
+                </button>
+              </div>
             </div>
-          )}
 
-          <ApprovalQueuePanel
-            role={role}
-            items={queue}
-            onApprove={handleApproveQueue}
-            onReject={handleRejectQueue}
-          />
+            {/* Szűrősáv */}
+            <div className="bg-white rounded-2xl border border-slate-200/90 p-4 flex flex-wrap items-center gap-3">
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Keresés tételre, mesterre, helyiségre..."
+                className="flex-1 min-w-[220px] rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900"
+              />
+              <select
+                value={stageFilter}
+                onChange={(e) => setStageFilter(e.target.value)}
+                className="rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+              >
+                <option value="all">Minden státusz</option>
+                {Object.entries(STAGE_META).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v.label}
+                  </option>
+                ))}
+              </select>
+              <button
+                onClick={() => setOnlyFresh(!onlyFresh)}
+                className={`px-3 py-2 rounded-xl text-xs font-semibold border transition ${
+                  onlyFresh
+                    ? "bg-sky-600 text-white border-sky-600"
+                    : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
+                }`}
+              >
+                Csak az új / friss tételek ({freshBudgetCount})
+              </button>
+            </div>
 
-          {role === "co_owner" && (
-            <ViewerPermissionsPanel
-              viewers={viewers}
-              onToggle={handleToggleViewerPerm}
-            />
-          )}
-        </>
-      )}
+            {/* Teljes élő Supabase táblázat */}
+            <div className="bg-white rounded-2xl border border-slate-200/90 overflow-x-auto shadow-xs">
+              <table className="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                    <th className="py-3 px-4">Sor</th>
+                    <th className="py-3 px-4">Tétel & Forrás</th>
+                    <th className="py-3 px-4">Vállalkozó</th>
+                    {canSeeBudget && (
+                      <>
+                        <th className="py-3 px-4 text-right">Tervezett</th>
+                        <th className="py-3 px-4 text-right">Elfogadott</th>
+                        <th className="py-3 px-4 text-right">Kifizetve</th>
+                      </>
+                    )}
+                    <th className="py-3 px-4">Státusz</th>
+                    <th className="py-3 px-4 text-right">Művelet</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {loading ? (
+                    <tr>
+                      <td colSpan={8} className="py-8 text-center text-slate-500">
+                        Élő adatok betöltése a Supabase adatbázisból...
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredItems.map((item) => {
+                      const fresh = isItemFresh(
+                        item.updatedAt || item.createdAt,
+                        lastSeenIso
+                      );
+                      const gmailHref = buildGmailUrl({
+                        messageId: item.gmailMessageId,
+                        threadId: item.gmailThreadId,
+                        subject: item.emailSubject || item.title,
+                        senderEmail: item.senderEmail,
+                        fallbackQuery: `${item.contractorName || ""} ${item.title}`.trim(),
+                      });
+                      return (
+                        <tr
+                          key={item.id}
+                          className={
+                            fresh
+                              ? "bg-sky-50/45 hover:bg-sky-50"
+                              : "hover:bg-slate-50/80"
+                          }
+                        >
+                          <td className="py-3 px-4 text-xs text-slate-400 tabular-nums">
+                            {item.sheetRowId ?? "—"}
+                          </td>
+                          <td className="py-3 px-4">
+                            <div className="flex items-center gap-2">
+                              {fresh && (
+                                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-sky-600 text-white">
+                                  FRISS
+                                </span>
+                              )}
+                              <span className="font-medium text-slate-900">
+                                {item.title}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-500">
+                              <span>
+                                {item.roomName} • {item.tradeLayerName}
+                              </span>
+                              <a
+                                href={gmailHref}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-blue-700 hover:underline font-medium"
+                              >
+                                Gmail ↗
+                              </a>
+                            </div>
+                          </td>
+                          <td className="py-3 px-4 text-slate-700">
+                            {item.contractorName || "—"}
+                          </td>
+                          {canSeeBudget && (
+                            <>
+                              <td className="py-3 px-4 text-right tabular-nums text-slate-600">
+                                {formatHuf(item.plannedGross)}
+                              </td>
+                              <td className="py-3 px-4 text-right tabular-nums font-medium text-slate-900">
+                                {formatHuf(item.acceptedGross)}
+                              </td>
+                              <td className="py-3 px-4 text-right tabular-nums font-semibold text-emerald-700">
+                                {formatHuf(item.paidGross)}
+                              </td>
+                            </>
+                          )}
+                          <td className="py-3 px-4">
+                            <span
+                              className={`inline-flex px-2.5 py-1 rounded-full text-xs font-medium border ${
+                                STAGE_META[item.workflowStage].badgeClass
+                              }`}
+                            >
+                              {STAGE_META[item.workflowStage].label}
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 text-right">
+                            {role === "co_owner" &&
+                              item.workflowStage !== "paid" && (
+                                <button
+                                  onClick={() =>
+                                    handleStageChange(item.id, "paid", true)
+                                  }
+                                  className="px-2.5 py-1 rounded-lg text-xs font-medium bg-emerald-600 text-white hover:bg-emerald-700"
+                                >
+                                  Fizetettre állítás
+                                </button>
+                              )}
+                            {role === "pm" &&
+                              item.workflowStage === "completed_reported" && (
+                                <button
+                                  onClick={() =>
+                                    handleStageChange(
+                                      item.id,
+                                      "qc_accepted_payment_ready"
+                                    )
+                                  }
+                                  className="px-2.5 py-1 rounded-lg text-xs font-medium bg-teal-700 text-white hover:bg-teal-800"
+                                >
+                                  Műszaki átvétel OK
+                                </button>
+                              )}
+                            {role === "contractor" &&
+                              item.workflowStage === "in_progress" && (
+                                <button
+                                  onClick={() =>
+                                    handleStageChange(
+                                      item.id,
+                                      "completed_reported"
+                                    )
+                                  }
+                                  className="px-2.5 py-1 rounded-lg text-xs font-medium bg-amber-600 text-white hover:bg-amber-700"
+                                >
+                                  Készre jelentés
+                                </button>
+                              )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
 
-      <PhotoJournalPanel
-        role={role}
-        userId={session.user.id}
-        canViewPhotos={role !== "viewer" || activeViewer.permissions.canViewPhotos}
-      />
-    </main>
+        {/* MENÜ 3: KIVITELEZÉS & HIBALISTA (2. fázis helye) */}
+        {activeTab === "execution" && (
+          <div className="bg-white rounded-2xl border border-slate-200/90 p-6 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-semibold text-slate-900">
+                Hibalista (Snag / Punch List) & Kivitelezés
+              </h2>
+              <span className="px-2.5 py-1 rounded-full text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200">
+                2. Fázis – Következő lépés
+              </span>
+            </div>
+            <p className="text-sm text-slate-600">
+              Itt jelenik meg a Péter, Rita és Misi által rögzíthető hibalista,
+              kötelező „Hiba előtti” és „Javítás utáni” fotócsatolással, valamint
+              a tervtár és ütemterv.
+            </p>
+          </div>
+        )}
+
+        {/* MENÜ 4: PIACI BENCHMARK & HAVI SZEMLE (4. fázis helye) */}
+        {activeTab === "market" && (
+          <div className="bg-white rounded-2xl border border-slate-200/90 p-6 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-semibold text-slate-900">
+                Piaci Benchmark (ingatlan.com) & Havi Ingatlanpiaci Szemle
+              </h2>
+              <span className="px-2.5 py-1 rounded-full text-xs font-medium bg-indigo-50 text-indigo-800 border border-indigo-200">
+                4. Fázis
+              </span>
+            </div>
+            <p className="text-sm text-slate-600">
+              Egry József utca • Lágymányos • XI. kerületi aktív kínálat és
+              medián Ft/m² összevetése a lakás jelenlegi önköltségi (
+              {formatHuf(summary.acceptedPerSqm)}/m² felújítási) mutatójával,
+              valamint havi Duna House / Otthon Centrum / ingatlan.com szemle.
+            </p>
+          </div>
+        )}
+
+        {/* MENÜ 5: BEÁLLÍTÁSOK & JOGOSULTSÁGOK */}
+        {activeTab === "settings" && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="bg-white rounded-2xl border border-slate-200/90 p-5 space-y-4">
+              <h2 className="text-base font-semibold text-slate-900">
+                Alapterület (m²) & Frissességjelzés
+              </h2>
+              <div className="flex items-center justify-between gap-4">
+                <label className="text-sm text-slate-700">
+                  Lakás hasznos alapterülete (m²):
+                </label>
+                <input
+                  type="number"
+                  value={areaSqm}
+                  onChange={(e) => setAreaSqm(Number(e.target.value) || 73)}
+                  className="w-24 rounded-xl border border-slate-300 px-3 py-1.5 text-right font-semibold tabular-nums"
+                />
+              </div>
+              <button
+                onClick={markAllAsSeen}
+                className="w-full py-2 rounded-xl text-xs font-semibold bg-slate-100 text-slate-800 hover:bg-slate-200"
+              >
+                Minden tétel megtekintettnek jelölése most
+              </button>
+            </div>
+
+            <div className="bg-white rounded-2xl border border-slate-200/90 p-5 space-y-3">
+              <h2 className="text-base font-semibold text-slate-900">
+                Nézegetői (Viewer) modulkapcsolók
+              </h2>
+              {[
+                {
+                  key: "canViewWorkflows" as const,
+                  label: "Munkafolyamatok és ütemterv",
+                },
+                {
+                  key: "canViewPhotos" as const,
+                  label: "Fotódokumentáció és hibalista",
+                },
+                {
+                  key: "canViewBlueprints" as const,
+                  label: "Tervtár és anyaglista",
+                },
+                {
+                  key: "canViewBudget" as const,
+                  label: "Költségvetés és pénzügyek (Ft/m²)",
+                },
+              ].map((perm) => (
+                <label
+                  key={perm.key}
+                  className="flex items-center justify-between py-1.5 text-sm text-slate-700 cursor-pointer"
+                >
+                  <span>{perm.label}</span>
+                  <input
+                    type="checkbox"
+                    checked={viewerPerms[perm.key]}
+                    onChange={(e) =>
+                      setViewerPerms((prev) => ({
+                        ...prev,
+                        [perm.key]: e.target.checked,
+                      }))
+                    }
+                    className="h-4 w-4 rounded border-slate-300 text-slate-900"
+                  />
+                </label>
+              ))}
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* Mobil alsó navigációs sáv (Bottom Tab Bar) */}
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur border-t border-slate-200 grid grid-cols-5">
+        {[
+          { id: "overview" as NavTab, label: "Áttekintés", badge: queueItems.length },
+          { id: "budget" as NavTab, label: "Táblák", badge: freshBudgetCount },
+          { id: "execution" as NavTab, label: "Hibalista", badge: 0 },
+          { id: "market" as NavTab, label: "Piac", badge: 0 },
+          { id: "settings" as NavTab, label: "Beállítás", badge: 0 },
+        ].map((tab) => {
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              onClick={() => setActiveTab(tab.id)}
+              className={`py-2.5 flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium relative ${
+                active ? "text-slate-900 font-semibold" : "text-slate-500"
+              }`}
+            >
+              <span>{tab.label}</span>
+              {tab.badge > 0 && (
+                <span className="px-1.5 rounded-full text-[10px] bg-sky-600 text-white">
+                  {tab.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
+    </div>
   );
 }
