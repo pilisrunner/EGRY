@@ -123,7 +123,6 @@ export default function MarketBenchmarkPanel({
     purchasePriceGross
   );
 
-  // Új kézi / AI-összegzett piaci pillanatkép űrlap állapota
   const [newZoneLevel, setNewZoneLevel] = useState<ZoneLevel>("subdistrict");
   const [newZoneName, setNewZoneName] = useState<string>("Lágymányos");
   const [newAreaBand, setNewAreaBand] = useState<string>("60–90 m²");
@@ -159,7 +158,7 @@ export default function MarketBenchmarkPanel({
     if (!newZoneName.trim() || avgNum <= 0) return;
 
     const entry: MarketSnapshotEntry = {
-      id: `snap-${Date.now()}`,
+      id: "snap-" + Date.now(),
       recordedAt: new Date().toISOString().slice(0, 10),
       zoneLevel: newZoneLevel,
       zoneName: newZoneName.trim(),
@@ -170,7 +169,14 @@ export default function MarketBenchmarkPanel({
       medianPerSqm: medianNum,
       summary:
         newSummary.trim() ||
-        `${newZoneName.trim()} (${newAreaBand}): ${countNum} aktív hirdetés, medián ${formatHuf(medianNum)}/m².`,
+        newZoneName.trim() +
+          " (" +
+          (newAreaBand.trim() || "60–90 m²") +
+          "): " +
+          countNum +
+          " aktív hirdetés, medián " +
+          formatHuf(medianNum) +
+          "/m².",
     };
 
     setSnapshots((prev) => [entry, ...prev]);
@@ -179,7 +185,6 @@ export default function MarketBenchmarkPanel({
 
   return (
     <section className="space-y-6">
-      {/* Fejléc és saját Ft/m² viszonyítási sáv */}
       <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
@@ -187,7 +192,7 @@ export default function MarketBenchmarkPanel({
               4. Piaci Benchmark &amp; Havi Szemle
             </h2>
             <p className="mt-1 text-sm text-slate-600">
-              Kínálati és $\text{Ft/m}^2$ viszonyítás az{" "}
+              Kínálati és Ft/m² viszonyítás az{" "}
               <strong>Egry József utcára</strong>,{" "}
               <strong>Lágymányosra</strong> és a{" "}
               <strong>XI. kerületre</strong>, valamint havi országos/budapesti
@@ -202,7 +207,9 @@ export default function MarketBenchmarkPanel({
               step={100000}
               value={purchaseInput || ""}
               placeholder="0"
-              onChange={(e) => setPurchaseInput(Math.max(0, Number(e.target.value) || 0))}
+              onChange={(e) =>
+                setPurchaseInput(Math.max(0, Number(e.target.value) || 0))
+              }
               className="w-36 rounded-lg border border-slate-300 px-2.5 py-1 text-right text-sm"
             />
           </label>
@@ -214,10 +221,10 @@ export default function MarketBenchmarkPanel({
               Felújítás eddig kifizetve / m²
             </div>
             <div className="mt-1 text-base font-bold text-slate-900">
-              {formatHuf(paidPerSqm)} / m²
+              {formatHuf(paidPerSqm) + " / m²"}
             </div>
             <div className="mt-0.5 text-[11px] text-slate-500">
-              {safeArea} m² alapterületre vetítve
+              {safeArea + " m² alapterületre vetítve"}
             </div>
           </div>
 
@@ -226,7 +233,7 @@ export default function MarketBenchmarkPanel({
               Felújítás elfogadott összesen / m²
             </div>
             <div className="mt-1 text-base font-bold text-blue-800">
-              {formatHuf(acceptedPerSqm)} / m²
+              {formatHuf(acceptedPerSqm) + " / m²"}
             </div>
             <div className="mt-0.5 text-[11px] text-slate-500">
               Tervezett/elfogadott kivitelezési szint
@@ -238,7 +245,7 @@ export default function MarketBenchmarkPanel({
               Lágymányosi medián kínálat / m²
             </div>
             <div className="mt-1 text-base font-bold text-emerald-800">
-              {formatHuf(lagymanyosMedian)} / m²
+              {formatHuf(lagymanyosMedian) + " / m²"}
             </div>
             <div className="mt-0.5 text-[11px] text-slate-500">
               Aktuális naplózott referencia
@@ -253,19 +260,22 @@ export default function MarketBenchmarkPanel({
             </div>
             <div className="mt-1 text-base font-bold text-slate-900">
               {purchaseInput > 0
-                ? `${formatHuf(totalRenovationPlusPurchasePerSqm)} / m²`
-                : `${Math.round((acceptedPerSqm / Math.max(1, lagymanyosMedian)) * 100)}%`}
+                ? formatHuf(totalRenovationPlusPurchasePerSqm) + " / m²"
+                : Math.round(
+                    (acceptedPerSqm / Math.max(1, lagymanyosMedian)) * 100
+                  ) + "%"}
             </div>
             <div className="mt-0.5 text-[11px] text-slate-500">
               {purchaseInput > 0
-                ? `Mediánhoz képest: ${formatHuf(totalRenovationPlusPurchasePerSqm - lagymanyosMedian)}/m²`
+                ? "Mediánhoz képest: " +
+                  formatHuf(totalRenovationPlusPurchasePerSqm - lagymanyosMedian) +
+                  "/m²"
                 : "Csak a felújítási költség aránya"}
             </div>
           </div>
         </div>
       </div>
 
-      {/* Helyi piaci naplózás (ingatlan.com / 3 zóna) */}
       <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -302,7 +312,6 @@ export default function MarketBenchmarkPanel({
           </div>
         </div>
 
-        {/* Új naplóbejegyzés felvétele */}
         <form
           onSubmit={handleAddSnapshot}
           className="mt-4 grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3.5 sm:grid-cols-2 lg:grid-cols-6"
@@ -413,7 +422,6 @@ export default function MarketBenchmarkPanel({
           </div>
         </form>
 
-        {/* Naplózott pillanatképek listája */}
         <div className="mt-4 divide-y divide-slate-100">
           {filteredSnapshots.map((snap) => (
             <div
@@ -429,8 +437,13 @@ export default function MarketBenchmarkPanel({
                     {snap.zoneName}
                   </span>
                   <span className="text-xs text-slate-500">
-                    • {snap.areaBand} • {snap.conditionLabel} •{" "}
-                    {snap.activeCount} db hirdetés
+                    {"• " +
+                      snap.areaBand +
+                      " • " +
+                      snap.conditionLabel +
+                      " • " +
+                      snap.activeCount +
+                      " db hirdetés"}
                   </span>
                 </div>
                 <p className="text-xs text-slate-600">{snap.summary}</p>
@@ -438,10 +451,13 @@ export default function MarketBenchmarkPanel({
 
               <div className="shrink-0 text-left md:text-right">
                 <div className="text-sm font-bold text-slate-900">
-                  Medián: {formatHuf(snap.medianPerSqm)} / m²
+                  {"Medián: " + formatHuf(snap.medianPerSqm) + " / m²"}
                 </div>
                 <div className="text-xs text-slate-500">
-                  Átlag: {formatHuf(snap.avgPerSqm)} / m² • {snap.recordedAt}
+                  {"Átlag: " +
+                    formatHuf(snap.avgPerSqm) +
+                    " / m² • " +
+                    snap.recordedAt}
                 </div>
               </div>
             </div>
@@ -449,7 +465,6 @@ export default function MarketBenchmarkPanel({
         </div>
       </div>
 
-      {/* Havi ingatlanpiaci szemle */}
       <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
         <h3 className="text-base font-semibold text-slate-900">
           Havi ingatlanpiaci szemle (Nagy mintás riportok)
@@ -470,7 +485,7 @@ export default function MarketBenchmarkPanel({
                   {rep.reportMonth}
                 </span>
                 <span className="rounded bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800">
-                  É/É +{rep.yoyPct}% • H/H +{rep.momPct}%
+                  {"É/É +" + rep.yoyPct + "% • H/H +" + rep.momPct + "%"}
                 </span>
               </div>
               <div className="mt-1.5 text-sm font-semibold text-slate-900">
@@ -478,10 +493,12 @@ export default function MarketBenchmarkPanel({
               </div>
               <div className="mt-2 flex flex-wrap gap-4 text-xs text-slate-700">
                 <span>
-                  Budapest: <strong>{formatHuf(rep.budapestAvgPerSqm)}/m²</strong>
+                  Budapest:{" "}
+                  <strong>{formatHuf(rep.budapestAvgPerSqm) + "/m²"}</strong>
                 </span>
                 <span>
-                  XI. kerület: <strong>{formatHuf(rep.districtAvgPerSqm)}/m²</strong>
+                  XI. kerület:{" "}
+                  <strong>{formatHuf(rep.districtAvgPerSqm) + "/m²"}</strong>
                 </span>
               </div>
               <p className="mt-2 text-xs leading-relaxed text-slate-600">
