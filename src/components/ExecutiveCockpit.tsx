@@ -1,18 +1,26 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { BudgetItem } from "../types/project";
-import { calculateCockpitSummary, formatHuf } from "../lib/metrics";
+import { BudgetItem, UserRole, WorkflowStage } from "../types/project";
+import {
+  calculateCockpitSummary,
+  formatHuf,
+  getWorkflowStageLabel,
+} from "../lib/metrics";
 
 interface ExecutiveCockpitProps {
   items: BudgetItem[];
+  role: UserRole;
   defaultAreaSqm?: number;
+  onTransitionStage?: (itemId: string, nextStage: WorkflowStage) => void;
   onMarkCashPaid?: (itemId: string) => void;
 }
 
 export const ExecutiveCockpit: React.FC<ExecutiveCockpitProps> = ({
   items,
+  role,
   defaultAreaSqm = 73,
+  onTransitionStage,
   onMarkCashPaid,
 }) => {
   const [areaSqm, setAreaSqm] = useState<number>(defaultAreaSqm);
@@ -124,8 +132,10 @@ export const ExecutiveCockpit: React.FC<ExecutiveCockpitProps> = ({
 
         <div className="divide-y divide-slate-100">
           {visibleTasks.map((task) => {
-            const remaining = Math.max(0, task.acceptedGross - task.paidGross);
+            const targetAmount = task.acceptedGross || task.plannedGross;
+            const remaining = Math.max(0, targetAmount - task.paidGross);
             const isPaymentReady = task.workflowStage === "qc_accepted_payment_ready";
+            const canMarkPaid = task.workflowStage !== "paid" && remaining > 0;
 
             return (
               <div
@@ -138,8 +148,16 @@ export const ExecutiveCockpit: React.FC<ExecutiveCockpitProps> = ({
                     <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs text-slate-700">
                       {task.roomName} • {task.tradeLayerName}
                     </span>
-                    <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-medium text-blue-700">
-                      {task.workflowStage}
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                        isPaymentReady
+                          ? "bg-emerald-100 text-emerald-800"
+                          : task.workflowStage === "completed_reported"
+                          ? "bg-amber-100 text-amber-800"
+                          : "bg-blue-50 text-blue-700"
+                      }`}
+                    >
+                      {getWorkflowStageLabel(task.workflowStage)}
                     </span>
                   </div>
                   <p className="text-xs text-slate-500">
@@ -148,24 +166,95 @@ export const ExecutiveCockpit: React.FC<ExecutiveCockpitProps> = ({
                   </p>
                 </div>
 
-                <div className="flex items-center justify-between gap-4 md:justify-end">
-                  <div className="text-right">
+                <div className="flex flex-wrap items-center justify-between gap-2.5 md:justify-end">
+                  <div className="mr-2 text-right">
                     <div className="text-sm font-semibold text-slate-900">
-                      {formatHuf(task.acceptedGross || task.plannedGross)}
+                      {formatHuf(targetAmount)}
                     </div>
                     <div className="text-xs text-slate-500">
                       Hátralék: {formatHuf(remaining)}
                     </div>
                   </div>
 
-                  {isPaymentReady && onMarkCashPaid && (
-                    <button
-                      type="button"
-                      onClick={() => onMarkCashPaid(task.id)}
-                      className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-700"
-                    >
-                      Fizetettre állítás
-                    </button>
+                  {/* Misi (pm) szakmai és műszaki átvételi lépései */}
+                  {role === "pm" && onTransitionStage && (
+                    <>
+                      {(task.workflowStage === "planned" ||
+                        task.workflowStage === "quote_submitted") && (
+                        <button
+                          type="button"
+                          onClick={() => onTransitionStage(task.id, "pm_reviewed")}
+                          className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-indigo-700"
+                        >
+                          Szakmailag oké
+                        </button>
+                      )}
+                      {task.workflowStage === "completed_reported" && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onTransitionStage(task.id, "qc_accepted_payment_ready")
+                          }
+                          className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-emerald-700"
+                        >
+                          Műszakilag átvéve
+                        </button>
+                      )}
+                    </>
+                  )}
+
+                  {/* Tulajdonos (co_owner) megrendelési, indítási és kifizetési lépései */}
+                  {role === "co_owner" && (
+                    <>
+                      {onTransitionStage &&
+                        ["planned", "quote_submitted", "pm_reviewed"].includes(
+                          task.workflowStage
+                        ) && (
+                          <button
+                            type="button"
+                            onClick={() => onTransitionStage(task.id, "owner_approved")}
+                            className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-slate-800"
+                          >
+                            Megrendelés
+                          </button>
+                        )}
+
+                      {onTransitionStage && task.workflowStage === "owner_approved" && (
+                        <button
+                          type="button"
+                          onClick={() => onTransitionStage(task.id, "in_progress")}
+                          className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-blue-700"
+                        >
+                          Munka indítása
+                        </button>
+                      )}
+
+                      {onTransitionStage && task.workflowStage === "completed_reported" && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onTransitionStage(task.id, "qc_accepted_payment_ready")
+                          }
+                          className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-800 transition hover:bg-emerald-100"
+                        >
+                          Átvétel jóváhagyása
+                        </button>
+                      )}
+
+                      {canMarkPaid && onMarkCashPaid && (
+                        <button
+                          type="button"
+                          onClick={() => onMarkCashPaid(task.id)}
+                          className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                            isPaymentReady
+                              ? "bg-emerald-600 text-white hover:bg-emerald-700"
+                              : "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                          }`}
+                        >
+                          Fizetettre állítás
+                        </button>
+                      )}
+                    </>
                   )}
                 </div>
               </div>
