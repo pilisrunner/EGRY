@@ -67,7 +67,7 @@ export function getWorkflowStageLabel(stage: WorkflowStage): string {
     case "completed_reported":
       return "Készre jelentve – Átvételre vár";
     case "qc_accepted_payment_ready":
-      return "Műszakilag átvéve – Fizethető";
+      return "Átvéve – Számla / fizetés egyeztetés";
     case "paid":
       return "Kifizetve";
     default:
