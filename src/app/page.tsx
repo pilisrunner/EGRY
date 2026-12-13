@@ -709,6 +709,7 @@ export default function Egry36ProjectApp() {
           contractorName="Nagy Gábor (Wema Épgép)"
           tradeLayerName="Gépészet"
           assignedItems={items.filter((i) => i.contractorName?.includes("Nagy Gábor"))}
+          onStartWork={(itemId) => handleTransitionStage(itemId, "in_progress")}
           onReportCompletion={handleReportCompletion}
         />
       ) : (
