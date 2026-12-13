@@ -1,7 +1,3 @@
-"use client";
-
-import React, { useEffect, useMemo, useState } from "react";
-import { createClient } from "@supabase/supabase-js";
 import {
   ApprovalQueueItem,
   BudgetItem,
@@ -9,13 +5,13 @@ import {
   UserRole,
   ViewerPermissions,
   WorkflowStage,
-} from "@/types/project";
+} from "../types/project";
 import {
   buildGmailUrl,
   calculateCockpitSummary,
   formatHuf,
   isItemFresh,
-} from "@/lib/metrics";
+} from "../lib/metrics";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
