@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { BudgetItem, UserRole, ViewerPermissions, WorkflowStage } from "../types/project";
 import { ExecutiveCockpit } from "../components/ExecutiveCockpit";
@@ -76,17 +76,7 @@ const INITIAL_ITEMS: BudgetItem[] = [
   },
 ];
 
-const INITIAL_QUEUE: QueueItem[] = [
-  {
-    id: "q-1",
-    queueType: "gmail_quote",
-    title: "Egyedi bútorasztalos ajánlat (konyha, előszoba, nappali)",
-    contractorName: "Asztalos partner",
-    amountGross: null,
-    discrepancyNote: "Misi előzetes műszaki és ár-ellenőrzésére vár.",
-    createdAt: "2026-12-12",
-  },
-];
+const INITIAL_QUEUE: QueueItem[] = [];
 
 const INITIAL_VIEWERS: ViewerUserRow[] = [
   {
@@ -136,63 +126,29 @@ export default function Egry36ProjectApp() {
   const [queue, setQueue] = useState<QueueItem[]>(INITIAL_QUEUE);
   const [viewers, setViewers] = useState<ViewerUserRow[]>(INITIAL_VIEWERS);
   const [dataSourceLabel, setDataSourceLabel] = useState<string>("Alap mintaadatok");
+  const [actionBanner, setActionBanner] = useState<string | null>(null);
 
-  useEffect(() => {
-    let active = true;
-    if (!supabase) {
-      setAuthLoading(false);
-      return;
+  const fetchProjectData = useCallback(async (userId: string) => {
+    if (!supabase) return;
+
+    const { data: profileData } = await supabase
+      .from("profiles")
+      .select("role")
+      .eq("id", userId)
+      .maybeSingle();
+
+    if (profileData?.role && VALID_ROLES.includes(profileData.role as UserRole)) {
+      setRole(profileData.role as UserRole);
     }
 
-    supabase.auth.getSession().then(({ data }) => {
-      if (!active) return;
-      setSession(data.session ?? null);
-      setAuthLoading(false);
-    });
+    const { data: dbItems, error: itemsError } = await supabase
+      .from("budget_items")
+      .select(
+        "id, title, total_gross, planned_gross, workflow_stage, pm_qc_approved_at, owner_approved_at, completion_date, notes, rooms(name), trade_layers(name)"
+      )
+      .order("sheet_row_number", { ascending: true });
 
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-      if (!active) return;
-      setSession(nextSession ?? null);
-      setAuthLoading(false);
-    });
-
-    return () => {
-      active = false;
-      subscription.unsubscribe();
-    };
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    async function loadFromSupabase() {
-      if (!supabase || !session?.user) {
-        setItems(INITIAL_ITEMS);
-        setQueue(INITIAL_QUEUE);
-        setDataSourceLabel("Alap mintaadatok");
-        return;
-      }
-
-      const { data: profileData } = await supabase
-        .from("profiles")
-        .select("role")
-        .eq("id", session.user.id)
-        .maybeSingle();
-
-      if (active && profileData?.role && VALID_ROLES.includes(profileData.role as UserRole)) {
-        setRole(profileData.role as UserRole);
-      }
-
-      const { data: dbItems, error: itemsError } = await supabase
-        .from("budget_items")
-        .select(
-          "id, title, total_gross, planned_gross, workflow_stage, pm_qc_approved_at, owner_approved_at, completion_date, notes, rooms(name), trade_layers(name)"
-        )
-        .order("sheet_row_number", { ascending: true });
-
-      if (!active || itemsError || !dbItems || dbItems.length === 0) return;
-
+    if (!itemsError && dbItems && dbItems.length > 0) {
       const mappedItems: BudgetItem[] = dbItems.map((row) => {
         const roomObj = Array.isArray(row.rooms) ? row.rooms[0] : row.rooms;
         const tradeObj = Array.isArray(row.trade_layers)
@@ -222,15 +178,15 @@ export default function Egry36ProjectApp() {
 
       setItems(mappedItems);
       setDataSourceLabel("Supabase (budget_items)");
+    }
 
-      const { data: dbQueue, error: queueError } = await supabase
-        .from("approval_queue")
-        .select("id, queue_type, payload, discrepancy_note, created_at")
-        .eq("status", "pending")
-        .order("created_at", { ascending: false });
+    const { data: dbQueue, error: queueError } = await supabase
+      .from("approval_queue")
+      .select("id, queue_type, payload, discrepancy_note, created_at")
+      .eq("status", "pending")
+      .order("created_at", { ascending: false });
 
-      if (!active || queueError || !dbQueue) return;
-
+    if (!queueError && dbQueue) {
       const mappedQueue: QueueItem[] = dbQueue.map((q) => {
         const payloadObj =
           q.payload && typeof q.payload === "object"
@@ -271,16 +227,47 @@ export default function Egry36ProjectApp() {
         };
       });
 
-      if (mappedQueue.length > 0) {
-        setQueue(mappedQueue);
-      }
+      setQueue(mappedQueue);
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    if (!supabase) {
+      setAuthLoading(false);
+      return;
     }
 
-    loadFromSupabase();
+    supabase.auth.getSession().then(({ data }) => {
+      if (!active) return;
+      setSession(data.session ?? null);
+      setAuthLoading(false);
+    });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      if (!active) return;
+      setSession(nextSession ?? null);
+      setAuthLoading(false);
+    });
+
     return () => {
       active = false;
+      subscription.unsubscribe();
     };
-  }, [session]);
+  }, []);
+
+  useEffect(() => {
+    if (!supabase || !session?.user) {
+      setItems(INITIAL_ITEMS);
+      setQueue(INITIAL_QUEUE);
+      setDataSourceLabel("Alap mintaadatok");
+      return;
+    }
+
+    fetchProjectData(session.user.id);
+  }, [session, fetchProjectData]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -305,7 +292,8 @@ export default function Egry36ProjectApp() {
     await supabase.auth.signOut();
   };
 
-  const handleMarkCashPaid = (itemId: string) => {
+  const handleMarkCashPaid = async (itemId: string) => {
+    const target = items.find((i) => i.id === itemId);
     setItems((prev) =>
       prev.map((item) =>
         item.id === itemId
@@ -318,14 +306,126 @@ export default function Egry36ProjectApp() {
           : item
       )
     );
+
+    if (!supabase || !session?.user || !target) return;
+
+    await supabase
+      .from("budget_items")
+      .update({
+        workflow_stage: "paid",
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", itemId);
   };
 
-  const handleApproveQueue = (queueId: string) => {
+  const handleApproveQueue = async (queueId: string) => {
+    const target = queue.find((q) => q.id === queueId);
     setQueue((prev) => prev.filter((q) => q.id !== queueId));
+    setActionBanner(null);
+
+    if (!supabase || !session?.user) return;
+
+    const { data: queueRow } = await supabase
+      .from("approval_queue")
+      .select("id, queue_type, matched_budget_item_id, payload")
+      .eq("id", queueId)
+      .maybeSingle();
+
+    const { error: updateQueueError } = await supabase
+      .from("approval_queue")
+      .update({
+        status: "approved",
+        resolved_at: new Date().toISOString(),
+        resolved_by: session.user.id,
+      })
+      .eq("id", queueId);
+
+    if (updateQueueError) {
+      setActionBanner(`Hiba a jóváhagyás mentésekor: ${updateQueueError.message}`);
+      await fetchProjectData(session.user.id);
+      return;
+    }
+
+    const payloadObj =
+      queueRow?.payload && typeof queueRow.payload === "object"
+        ? (queueRow.payload as Record<string, unknown>)
+        : {};
+    const mappedObj =
+      payloadObj.mapped && typeof payloadObj.mapped === "object"
+        ? (payloadObj.mapped as Record<string, unknown>)
+        : {};
+
+    const grossAmount =
+      typeof mappedObj.total_gross === "number"
+        ? mappedObj.total_gross
+        : target?.amountGross ?? null;
+
+    if (queueRow?.matched_budget_item_id) {
+      const updates: Record<string, unknown> = {
+        owner_approved_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+      if (typeof grossAmount === "number" && grossAmount > 0) {
+        updates.total_gross = grossAmount;
+      }
+      if (queueRow.queue_type === "gmail_completion") {
+        updates.workflow_stage = "completed_reported";
+      }
+
+      await supabase
+        .from("budget_items")
+        .update(updates)
+        .eq("id", queueRow.matched_budget_item_id);
+
+      setActionBanner("Jóváhagyva és frissítve a meglévő tételen.");
+    } else if (
+      queueRow &&
+      (queueRow.queue_type === "gmail_quote" || queueRow.queue_type === "gmail_completion")
+    ) {
+      const itemTitle =
+        (typeof mappedObj.title === "string" && mappedObj.title) ||
+        target?.title ||
+        "Jóváhagyott Gmail tétel";
+
+      await supabase.from("budget_items").insert({
+        title: itemTitle,
+        total_gross: typeof grossAmount === "number" && grossAmount > 0 ? grossAmount : 0,
+        planned_gross: typeof grossAmount === "number" && grossAmount > 0 ? grossAmount : 0,
+        workflow_stage: "owner_approved",
+        owner_approved_at: new Date().toISOString(),
+        notes: target?.contractorName
+          ? `${target.contractorName} | Gmail várólistából`
+          : "Gmail várólistából",
+      });
+
+      setActionBanner("Jóváhagyva és új tételként felvéve a költségvetésbe.");
+    }
+
+    await fetchProjectData(session.user.id);
   };
 
-  const handleRejectQueue = (queueId: string) => {
+  const handleRejectQueue = async (queueId: string) => {
     setQueue((prev) => prev.filter((q) => q.id !== queueId));
+    setActionBanner(null);
+
+    if (!supabase || !session?.user) return;
+
+    const { error } = await supabase
+      .from("approval_queue")
+      .update({
+        status: "rejected",
+        resolved_at: new Date().toISOString(),
+        resolved_by: session.user.id,
+      })
+      .eq("id", queueId);
+
+    if (error) {
+      setActionBanner(`Hiba az elutasítás mentésekor: ${error.message}`);
+    } else {
+      setActionBanner("Várólistás elem elutasítva / félretéve.");
+    }
+
+    await fetchProjectData(session.user.id);
   };
 
   const handleReportCompletion = (itemId: string, note: string) => {
@@ -467,6 +567,19 @@ export default function Egry36ProjectApp() {
           </button>
         </div>
       </header>
+
+      {actionBanner && (
+        <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-800">
+          <span>{actionBanner}</span>
+          <button
+            type="button"
+            onClick={() => setActionBanner(null)}
+            className="text-emerald-700 underline"
+          >
+            Bezárás
+          </button>
+        </div>
+      )}
 
       {role === "contractor" ? (
         <ContractorPortal
