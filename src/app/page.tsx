@@ -260,7 +260,9 @@ export default function EgryCockpitPage() {
         };
       });
       setItems(mapped);
-      setDataSourceLabel(`Supabase (${mapped.length} tétel)`); } else if (budgetRes.error) { setDataSourceLabel(`Hiba: ${budgetRes.error.message}`);
+      setDataSourceLabel(`Supabase (${mapped.length} tétel)`);
+    } else if (budgetRes.error) {
+      setDataSourceLabel(`Hiba: ${budgetRes.error.message}`);
     }
 
     if (queueRes.data) {
@@ -385,7 +387,7 @@ export default function EgryCockpitPage() {
       }
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
-        const hay = `${item.title}${item.contractorName || ""} ${item.roomName}${item.tradeLayerName}`.toLowerCase();
+        const hay = `${item.title} ${item.contractorName || ""} ${item.roomName} ${item.tradeLayerName}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -472,8 +474,10 @@ export default function EgryCockpitPage() {
     ];
     const rows = filteredItems.map((i) => [
       i.sheetRowId ?? "",
-      `"${i.title.replace(/"/g, '""')}"`, `"${i.roomName}"`,
-      `"${i.tradeLayerName}"`, `"${i.contractorName || ""}"`,
+      `"${i.title.replace(/"/g, '""')}"`,
+      `"${i.roomName}"`,
+      `"${i.tradeLayerName}"`,
+      `"${i.contractorName || ""}"`,
       i.plannedGross,
       i.acceptedGross,
       i.paidGross,
@@ -486,7 +490,115 @@ export default function EgryCockpitPage() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `egry36_koltsegvetes_${new Date().toISOString().slice(0, 10)}.csv`; link.click(); };  if (authLoading) { return ( <div className="min-h-screen bg-[#F7F6F2] flex items-center justify-center text-sm text-slate-600"> Munkamenet ellenőrzése... </div> ); }  if (!session) { return ( <div className="min-h-screen bg-[#F7F6F2] flex items-center justify-center p-4"> <div className="w-full max-w-md bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-5"> <div className="flex items-center gap-3"> <div className="w-10 h-10 rounded-xl bg-slate-900 text-amber-50 flex items-center justify-center font-semibold"> E36 </div> <div> <h1 className="text-lg font-semibold text-slate-900"> EGRY 36 • Projekt Cockpit </h1> <p className="text-xs text-slate-500"> Bejelentkezés a felújítási projektbe </p> </div> </div>  <form onSubmit={handleLogin} className="space-y-3"> <div> <label className="block text-xs font-medium text-slate-700 mb-1"> E-mail cím </label> <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="peter.todor@gmail.com" className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900" /> </div> <div> <label className="block text-xs font-medium text-slate-700 mb-1"> Jelszó </label> <input type="password" required value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900" /> </div>  {authError && ( <p className="text-xs text-rose-600 bg-rose-50 border border-rose-200 rounded-lg p-2.5"> {authError} </p> )}  <button type="submit" disabled={submittingAuth} className="w-full py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 disabled:opacity-60" > {submittingAuth ? "Belépés..." : "Belépés"} </button> </form> </div> </div> ); }  const canSeeBudget = role === "co_owner" \vert{}\vert{} role === "pm" \vert{}\vert{} (role === "viewer" && viewerPerms.canViewBudget);  return ( <div className="min-h-screen bg-[#F7F6F2] text-slate-900 pb-24 md:pb-12"> {toastMsg && ( <div className="fixed bottom-20 md:bottom-6 right-6 z-50 rounded-xl bg-slate-900 text-white px-4 py-3 text-sm font-medium shadow-lg border border-slate-700"> {toastMsg} </div> )}  <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200/80"> <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4"> <div className="flex items-center gap-3"> <div className="w-9 h-9 rounded-xl bg-slate-900 text-amber-50 flex items-center justify-center font-semibold tracking-tight text-sm"> E36 </div> <div> <div className="flex items-center gap-2"> <h1 className="font-semibold text-slate-900 tracking-tight text-base sm:text-lg"> EGRY 36 • Projekt Cockpit </h1> <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200"> {dataSourceLabel} </span> </div> <p className="text-xs text-slate-500 hidden sm:block"> 1111 Budapest, Egry József u. 36. 7/3 • {areaSqm} m² {session.user.email ? ` • ${session.user.email}` : ""}
+    const today = new Date().toISOString().slice(0, 10);
+    link.download = `egry36_koltsegvetes_${today}.csv`;
+    link.click();
+  };
+
+  if (authLoading) {
+    return (
+      <div className="min-h-screen bg-[#F7F6F2] flex items-center justify-center text-sm text-slate-600">
+        Munkamenet ellenőrzése...
+      </div>
+    );
+  }
+
+  if (!session) {
+    return (
+      <div className="min-h-screen bg-[#F7F6F2] flex items-center justify-center p-4">
+        <div className="w-full max-w-md bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-5">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-slate-900 text-amber-50 flex items-center justify-center font-semibold">
+              E36
+            </div>
+            <div>
+              <h1 className="text-lg font-semibold text-slate-900">
+                EGRY 36 • Projekt Cockpit
+              </h1>
+              <p className="text-xs text-slate-500">
+                Bejelentkezés a felújítási projektbe
+              </p>
+            </div>
+          </div>
+
+          <form onSubmit={handleLogin} className="space-y-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                E-mail cím
+              </label>
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="peter.todor@gmail.com"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Jelszó
+              </label>
+              <input
+                type="password"
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="••••••••"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900"
+              />
+            </div>
+
+            {authError && (
+              <p className="text-xs text-rose-600 bg-rose-50 border border-rose-200 rounded-lg p-2.5">
+                {authError}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={submittingAuth}
+              className="w-full py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 disabled:opacity-60"
+            >
+              {submittingAuth ? "Belépés..." : "Belépés"}
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  const canSeeBudget =
+    role === "co_owner" ||
+    role === "pm" ||
+    (role === "viewer" && viewerPerms.canViewBudget);
+
+  return (
+    <div className="min-h-screen bg-[#F7F6F2] text-slate-900 pb-24 md:pb-12">
+      {toastMsg && (
+        <div className="fixed bottom-20 md:bottom-6 right-6 z-50 rounded-xl bg-slate-900 text-white px-4 py-3 text-sm font-medium shadow-lg border border-slate-700">
+          {toastMsg}
+        </div>
+      )}
+
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200/80">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-slate-900 text-amber-50 flex items-center justify-center font-semibold tracking-tight text-sm">
+              E36
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h1 className="font-semibold text-slate-900 tracking-tight text-base sm:text-lg">
+                  EGRY 36 • Projekt Cockpit
+                </h1>
+                <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  {dataSourceLabel}
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 hidden sm:block">
+                1111 Budapest, Egry József u. 36. 7/3 • {areaSqm} m²
+                {session.user.email ? ` • ${session.user.email}` : ""}
               </p>
             </div>
           </div>
@@ -669,4 +781,189 @@ export default function EgryCockpitPage() {
                       return (
                         <div
                           key={q.id}
-                          className={`rounded-xl border p-4 flex flex-col
+                          className={`rounded-xl border p-4 flex flex-col justify-between gap-3 transition ${
+                            fresh
+                              ? "border-sky-300 bg-sky-50/40"
+                              : "border-slate-200 bg-slate-50/50"
+                          }`}
+                        >
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                {fresh && (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide bg-sky-600 text-white">
+                                    ÚJ
+                                  </span>
+                                )}
+                                <span className="text-xs font-medium text-slate-600">
+                                  {q.contractorName || q.senderEmail || "Gmail"}
+                                </span>
+                              </div>
+                              {q.amountGross !== null && (
+                                <span className="text-sm font-semibold tabular-nums text-slate-900">
+                                  {formatHuf(q.amountGross)}
+                                </span>
+                              )}
+                            </div>
+                            <h3 className="text-sm font-semibold text-slate-900">
+                              {q.title}
+                            </h3>
+                            <p className="text-xs text-slate-600 line-clamp-2">
+                              {q.summary}
+                            </p>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200/70">
+                            <a
+                              href={gmailHref}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:text-blue-900 underline underline-offset-2"
+                            >
+                              <span>Eredeti e-mail ↗</span>
+                            </a>
+                            <div className="flex items-center gap-2">
+                              <button
+                                onClick={() =>
+                                  handleQueueDecision(q.id, "rejected")
+                                }
+                                className="px-2.5 py-1 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-200/70"
+                              >
+                                Elvetés
+                              </button>
+                              <button
+                                onClick={() =>
+                                  handleQueueDecision(q.id, "approved")
+                                }
+                                className="px-3 py-1 rounded-lg text-xs font-medium bg-slate-900 text-white hover:bg-slate-800"
+                              >
+                                Jóváhagyás
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            )}
+
+            <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs space-y-3">
+                <h2 className="text-base font-semibold text-slate-900">
+                  Épp futó munkafázisok ({summary.runningItems.length})
+                </h2>
+                <div className="divide-y divide-slate-100">
+                  {summary.runningItems.length === 0 ? (
+                    <p className="text-xs text-slate-500 py-2">
+                      Nincs aktív futó tétel.
+                    </p>
+                  ) : (
+                    summary.runningItems.map((item) => (
+                      <div
+                        key={item.id}
+                        className="py-2.5 flex items-center justify-between gap-3"
+                      >
+                        <div>
+                          <p className="text-sm font-medium text-slate-900">
+                            {item.title}
+                          </p>
+                          <p className="text-xs text-slate-500">
+                            {item.contractorName || "Nincs mester"} •{" "}
+                            {STAGE_META[item.workflowStage].label}
+                          </p>
+                        </div>
+                        {canSeeBudget && (
+                          <span className="text-sm font-semibold tabular-nums text-slate-800">
+                            {formatHuf(item.acceptedGross || item.plannedGross)}
+                          </span>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs space-y-3">
+                <h2 className="text-base font-semibold text-slate-900">
+                  Várakozó / Előkészítés alatt ({summary.pendingItems.length})
+                </h2>
+                <div className="divide-y divide-slate-100">
+                  {summary.pendingItems.length === 0 ? (
+                    <p className="text-xs text-slate-500 py-2">
+                      Nincs várakozó tétel.
+                    </p>
+                  ) : (
+                    summary.pendingItems.slice(0, 8).map((item) => (
+                      <div
+                        key={item.id}
+                        className="py-2.5 flex items-center justify-between gap-3"
+                      >
+                        <div>
+                          <p className="text-sm font-medium text-slate-900">
+                            {item.title}
+                          </p>
+                          <p className="text-xs text-slate-500">
+                            {item.contractorName || "Tervezés / Beszerzés"} •{" "}
+                            {STAGE_META[item.workflowStage].label}
+                          </p>
+                        </div>
+                        {canSeeBudget && (
+                          <span className="text-sm font-semibold tabular-nums text-slate-800">
+                            {formatHuf(item.acceptedGross || item.plannedGross)}
+                          </span>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </section>
+          </div>
+        )}
+
+        {activeTab === "budget" && (
+          <div className="space-y-4">
+            <div className="bg-white rounded-2xl border border-slate-200/90 p-4 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  Teljes Költségvetés & Élő Adattáblák
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Kétirányú szinkronban a Google Sheets munkafüzetekkel
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <a
+                  href={SHEETS_BUDGET_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-3 py-2 rounded-xl text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 transition"
+                >
+                  Google Sheets: Egry 36 felújítás ↗
+                </a>
+                <a
+                  href={SHEETS_INTERIOR_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-3 py-2 rounded-xl text-xs font-semibold bg-teal-50 text-teal-800 border border-teal-200 hover:bg-teal-100 transition"
+                >
+                  Google Sheets: Anyaglista ↗
+                </a>
+                <button
+                  onClick={exportCsv}
+                  className="px-3 py-2 rounded-xl text-xs font-semibold bg-slate-900 text-white hover:bg-slate-800 transition"
+                >
+                  Élő tábla export (CSV)
+                </button>
+              </div>
+            </div>
+
+            <div className="bg-white rounded-2xl border border-slate-200/90 p-4 flex flex-wrap items-center gap-3">
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Keresés tételre, mesterre, helyiségre..."
+                className="flex-1 min-w-[220px] rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring
