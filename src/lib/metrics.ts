@@ -1,4 +1,4 @@
-import { BudgetItem } from "../types/project";
+import { BudgetItem, WorkflowStage } from "../types/project";
 
 export interface CockpitSummary {
   areaSqm: number;
@@ -50,6 +50,29 @@ export function calculateCockpitSummary(
     runningItems,
     pendingItems,
   };
+}
+
+export function getWorkflowStageLabel(stage: WorkflowStage): string {
+  switch (stage) {
+    case "planned":
+      return "Tervezett";
+    case "quote_submitted":
+      return "Ajánlat – Misi ellenőrzésére vár";
+    case "pm_reviewed":
+      return "Misi okézta – Megrendelésre vár";
+    case "owner_approved":
+      return "Megrendelve";
+    case "in_progress":
+      return "Folyamatban";
+    case "completed_reported":
+      return "Készre jelentve – Átvételre vár";
+    case "qc_accepted_payment_ready":
+      return "Műszakilag átvéve – Fizethető";
+    case "paid":
+      return "Kifizetve";
+    default:
+      return stage;
+  }
 }
 
 export function formatHuf(amount: number): string {
