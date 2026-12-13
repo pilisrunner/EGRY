@@ -1295,4 +1295,4 @@ export function CockpitView(props: CockpitViewProps) {
     </div>
   );
 }
-                    title: "Elfogadott ajánlat
+
