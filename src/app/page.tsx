@@ -260,9 +260,9 @@ export default function EgryCockpitPage() {
         };
       });
       setItems(mapped);
-      setDataSourceLabel(`Supabase (${mapped.length} tétel)`);
+      setDataSourceLabel("Supabase (" + mapped.length + " tétel)");
     } else if (budgetRes.error) {
-      setDataSourceLabel(`Hiba: ${budgetRes.error.message}`);
+      setDataSourceLabel("Hiba: " + budgetRes.error.message);
     }
 
     if (queueRes.data) {
@@ -387,7 +387,14 @@ export default function EgryCockpitPage() {
       }
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
-        const hay = `${item.title} ${item.contractorName || ""} ${item.roomName} ${item.tradeLayerName}`.toLowerCase();
+        const hay = [
+          item.title,
+          item.contractorName || "",
+          item.roomName,
+          item.tradeLayerName,
+        ]
+          .join(" ")
+          .toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -432,14 +439,14 @@ export default function EgryCockpitPage() {
           budget_item_id: itemId,
           amount_gross: newPaid - target.paidGross,
           payment_date: new Date().toISOString().slice(0, 10),
-          method: "cash",
+          payment_method: "cash",
           payment_type: "final",
-          source: "manual_cash",
-          verified_by_owner: true,
+          tracking_source: "manual_cash",
+          notes: "Kézi teljes kifizetésre állítás az appon belül",
         });
       }
     }
-    showToast(`Státusz frissítve: ${STAGE_META[nextStage].label}`);
+    showToast("Státusz frissítve: " + STAGE_META[nextStage].label);
   };
 
   const handleQueueDecision = async (
@@ -450,7 +457,10 @@ export default function EgryCockpitPage() {
     if (supabase) {
       await supabase
         .from("approval_queue")
-        .update({ status: decision })
+        .update({
+          status: decision,
+          resolved_at: new Date().toISOString(),
+        })
         .eq("id", queueId);
     }
     showToast(
@@ -474,24 +484,26 @@ export default function EgryCockpitPage() {
     ];
     const rows = filteredItems.map((i) => [
       i.sheetRowId ?? "",
-      `"${i.title.replace(/"/g, '""')}"`,
-      `"${i.roomName}"`,
-      `"${i.tradeLayerName}"`,
-      `"${i.contractorName || ""}"`,
+      '"' + i.title.replace(/"/g, '""') + '"',
+      '"' + i.roomName + '"',
+      '"' + i.tradeLayerName + '"',
+      '"' + (i.contractorName || "") + '"',
       i.plannedGross,
       i.acceptedGross,
       i.paidGross,
       STAGE_META[i.workflowStage].label,
     ]);
-    const csv = [headers.join(";"), ...rows.map((r) => r.join(";"))].join("\n");
-    const blob = new Blob(["\uFEFF" + csv], {
+    const csv = ["\uFEFF" + headers.join(";"), ...rows.map((r) => r.join(";"))].join(
+      "\n"
+    );
+    const blob = new Blob([csv], {
       type: "text/csv;charset=utf-8;",
     });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
     const today = new Date().toISOString().slice(0, 10);
-    link.download = `egry36_koltsegvetes_${today}.csv`;
+    link.download = "egry36_koltsegvetes_" + today + ".csv";
     link.click();
   };
 
@@ -597,8 +609,8 @@ export default function EgryCockpitPage() {
                 </span>
               </div>
               <p className="text-xs text-slate-500 hidden sm:block">
-                1111 Budapest, Egry József u. 36. 7/3 • {areaSqm} m²
-                {session.user.email ? ` • ${session.user.email}` : ""}
+                {"1111 Budapest, Egry József u. 36. 7/3 • " + areaSqm + " m²"}
+                {session.user.email ? " • " + session.user.email : ""}
               </p>
             </div>
           </div>
@@ -611,7 +623,7 @@ export default function EgryCockpitPage() {
                 title="Minden új tétel megtekintettnek jelölése"
               >
                 <span className="w-2 h-2 rounded-full bg-sky-500 animate-pulse" />
-                <span>{freshBudgetCount + freshQueueCount} új</span>
+                <span>{freshBudgetCount + freshQueueCount + " új"}</span>
               </button>
             )}
 
@@ -738,9 +750,9 @@ export default function EgryCockpitPage() {
                       {formatHuf(kpi.amount)}
                     </p>
                     <div className="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600">
-                      <span>Egységár ({areaSqm} m²):</span>
+                      <span>{"Egységár (" + areaSqm + " m²):"}</span>
                       <span className="font-semibold tabular-nums">
-                        {formatHuf(kpi.perSqm)}/m²
+                        {formatHuf(kpi.perSqm) + "/m²"}
                       </span>
                     </div>
                   </div>
@@ -756,214 +768,6 @@ export default function EgryCockpitPage() {
               <section className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs space-y-4">
                 <div>
                   <h2 className="text-base font-semibold text-slate-900">
-                    Jóváhagyási várólista ({queueItems.length})
+                    {"Jóváhagyási várólista (" + queueItems.length + ")"}
                   </h2>
-                  <p className="text-xs text-slate-500">
-                    Gmailből és szinkronból érkező jelölt tételek – egy kattintással megnyitható az eredeti e-mail
-                  </p>
-                </div>
-
-                {queueItems.length === 0 ? (
-                  <p className="text-sm text-slate-500 py-4">
-                    Nincs függőben lévő jóváhagyási elem.
-                  </p>
-                ) : (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    {queueItems.slice(0, 8).map((q) => {
-                      const fresh = isItemFresh(q.createdAt, lastSeenIso);
-                      const gmailHref = buildGmailUrl({
-                        messageId: q.gmailMessageId,
-                        threadId: q.gmailThreadId,
-                        subject: q.emailSubject || q.title,
-                        senderEmail: q.senderEmail,
-                        fallbackQuery: q.contractorName || q.title,
-                      });
-                      return (
-                        <div
-                          key={q.id}
-                          className={`rounded-xl border p-4 flex flex-col justify-between gap-3 transition ${
-                            fresh
-                              ? "border-sky-300 bg-sky-50/40"
-                              : "border-slate-200 bg-slate-50/50"
-                          }`}
-                        >
-                          <div className="space-y-1.5">
-                            <div className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                {fresh && (
-                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide bg-sky-600 text-white">
-                                    ÚJ
-                                  </span>
-                                )}
-                                <span className="text-xs font-medium text-slate-600">
-                                  {q.contractorName || q.senderEmail || "Gmail"}
-                                </span>
-                              </div>
-                              {q.amountGross !== null && (
-                                <span className="text-sm font-semibold tabular-nums text-slate-900">
-                                  {formatHuf(q.amountGross)}
-                                </span>
-                              )}
-                            </div>
-                            <h3 className="text-sm font-semibold text-slate-900">
-                              {q.title}
-                            </h3>
-                            <p className="text-xs text-slate-600 line-clamp-2">
-                              {q.summary}
-                            </p>
-                          </div>
-
-                          <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200/70">
-                            <a
-                              href={gmailHref}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:text-blue-900 underline underline-offset-2"
-                            >
-                              <span>Eredeti e-mail ↗</span>
-                            </a>
-                            <div className="flex items-center gap-2">
-                              <button
-                                onClick={() =>
-                                  handleQueueDecision(q.id, "rejected")
-                                }
-                                className="px-2.5 py-1 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-200/70"
-                              >
-                                Elvetés
-                              </button>
-                              <button
-                                onClick={() =>
-                                  handleQueueDecision(q.id, "approved")
-                                }
-                                className="px-3 py-1 rounded-lg text-xs font-medium bg-slate-900 text-white hover:bg-slate-800"
-                              >
-                                Jóváhagyás
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </section>
-            )}
-
-            <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs space-y-3">
-                <h2 className="text-base font-semibold text-slate-900">
-                  Épp futó munkafázisok ({summary.runningItems.length})
-                </h2>
-                <div className="divide-y divide-slate-100">
-                  {summary.runningItems.length === 0 ? (
-                    <p className="text-xs text-slate-500 py-2">
-                      Nincs aktív futó tétel.
-                    </p>
-                  ) : (
-                    summary.runningItems.map((item) => (
-                      <div
-                        key={item.id}
-                        className="py-2.5 flex items-center justify-between gap-3"
-                      >
-                        <div>
-                          <p className="text-sm font-medium text-slate-900">
-                            {item.title}
-                          </p>
-                          <p className="text-xs text-slate-500">
-                            {item.contractorName || "Nincs mester"} •{" "}
-                            {STAGE_META[item.workflowStage].label}
-                          </p>
-                        </div>
-                        {canSeeBudget && (
-                          <span className="text-sm font-semibold tabular-nums text-slate-800">
-                            {formatHuf(item.acceptedGross || item.plannedGross)}
-                          </span>
-                        )}
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-
-              <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs space-y-3">
-                <h2 className="text-base font-semibold text-slate-900">
-                  Várakozó / Előkészítés alatt ({summary.pendingItems.length})
-                </h2>
-                <div className="divide-y divide-slate-100">
-                  {summary.pendingItems.length === 0 ? (
-                    <p className="text-xs text-slate-500 py-2">
-                      Nincs várakozó tétel.
-                    </p>
-                  ) : (
-                    summary.pendingItems.slice(0, 8).map((item) => (
-                      <div
-                        key={item.id}
-                        className="py-2.5 flex items-center justify-between gap-3"
-                      >
-                        <div>
-                          <p className="text-sm font-medium text-slate-900">
-                            {item.title}
-                          </p>
-                          <p className="text-xs text-slate-500">
-                            {item.contractorName || "Tervezés / Beszerzés"} •{" "}
-                            {STAGE_META[item.workflowStage].label}
-                          </p>
-                        </div>
-                        {canSeeBudget && (
-                          <span className="text-sm font-semibold tabular-nums text-slate-800">
-                            {formatHuf(item.acceptedGross || item.plannedGross)}
-                          </span>
-                        )}
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-            </section>
-          </div>
-        )}
-
-        {activeTab === "budget" && (
-          <div className="space-y-4">
-            <div className="bg-white rounded-2xl border border-slate-200/90 p-4 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="text-base font-semibold text-slate-900">
-                  Teljes Költségvetés & Élő Adattáblák
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Kétirányú szinkronban a Google Sheets munkafüzetekkel
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <a
-                  href={SHEETS_BUDGET_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="px-3 py-2 rounded-xl text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 transition"
-                >
-                  Google Sheets: Egry 36 felújítás ↗
-                </a>
-                <a
-                  href={SHEETS_INTERIOR_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="px-3 py-2 rounded-xl text-xs font-semibold bg-teal-50 text-teal-800 border border-teal-200 hover:bg-teal-100 transition"
-                >
-                  Google Sheets: Anyaglista ↗
-                </a>
-                <button
-                  onClick={exportCsv}
-                  className="px-3 py-2 rounded-xl text-xs font-semibold bg-slate-900 text-white hover:bg-slate-800 transition"
-                >
-                  Élő tábla export (CSV)
-                </button>
-              </div>
-            </div>
-
-            <div className="bg-white rounded-2xl border border-slate-200/90 p-4 flex flex-wrap items-center gap-3">
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Keresés tételre, mesterre, helyiségre..."
-                className="flex-1 min-w-[220px] rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring
+                  <p className="text-xs text-slate-500
