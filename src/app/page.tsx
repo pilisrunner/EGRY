@@ -396,14 +396,16 @@ export default function EgryCockpitPage() {
       i.acceptedGross,
       i.paidGross,
     ]);
-    const csv = ["\uFEFF" + headers.join(";"), ...rows.map((r) => r.join(";"))].join(
-      "\n"
-    );
+    const csv = [
+      "\uFEFF" + headers.join(";"),
+      ...rows.map((r) => r.join(";")),
+    ].join("\n");
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = "egry36_koltsegvetes_" + new Date().toISOString().slice(0, 10) + ".csv";
+    link.download =
+      "egry36_koltsegvetes_" + new Date().toISOString().slice(0, 10) + ".csv";
     link.click();
   };
 
@@ -511,6 +513,13 @@ export default function EgryCockpitPage() {
       onStageChange={handleStageChange}
       onQueueDecision={handleQueueDecision}
       onExportCsv={exportCsv}
+      marketBenchmarkSlot={
+        <MarketBenchmarkPanel
+          areaSqm={areaSqm}
+          acceptedPerSqm={summary.acceptedPerSqm}
+          paidPerSqm={summary.paidPerSqm}
+        />
+      }
     />
   );
 }
