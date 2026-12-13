@@ -16,7 +16,6 @@ import {
   formatHuf,
   isItemFresh,
 } from "../lib/metrics";
-import { PunchListPanel } from "./PunchListPanel";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || "";
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() || "";
@@ -881,10 +880,6 @@ export function CockpitView(props: CockpitViewProps) {
               </div>
             ) : (
               <>
-                <PunchListPanel
-                  role={role}
-                  onOpenCountChange={setOpenPunchCount}
-                />
 
                 <section className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-sm space-y-4">
                   <div>
