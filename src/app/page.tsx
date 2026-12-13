@@ -104,27 +104,27 @@ export default function EgryCockpitPage() {
     canViewBudget: false,
   });
 
-  const showToast = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
-    setTimeout(() => setToastMsg(null), 3500);
-  };
+    setTimeout(() => {
+      setToastMsg(null);
+    }, 3500);
+  }, []);
 
   useEffect(() => {
-    const saved =
-      typeof window !== "undefined"
-        ? window.localStorage.getItem(LAST_SEEN_KEY)
-        : null;
+    if (typeof window === "undefined") return;
+    const saved = window.localStorage.getItem(LAST_SEEN_KEY);
     setLastSeenIso(saved);
   }, []);
 
-  const markAllAsSeen = () => {
+  const markAllAsSeen = useCallback(() => {
     const nowIso = new Date().toISOString();
     if (typeof window !== "undefined") {
       window.localStorage.setItem(LAST_SEEN_KEY, nowIso);
     }
     setLastSeenIso(nowIso);
     showToast("Minden jelenlegi tétel olvasottnak jelölve.");
-  };
+  }, [showToast]);
 
   useEffect(() => {
     if (!supabase) {
@@ -132,7 +132,9 @@ export default function EgryCockpitPage() {
       return;
     }
 
+    let active = true;
     supabase.auth.getSession().then(({ data }) => {
+      if (!active) return;
       setSession(data.session ?? null);
       setAuthLoading(false);
     });
@@ -140,42 +142,38 @@ export default function EgryCockpitPage() {
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      if (!active) return;
       setSession(nextSession ?? null);
+      setAuthLoading(false);
     });
 
     return () => {
+      active = false;
       subscription.unsubscribe();
     };
   }, []);
 
   const loadData = useCallback(async () => {
-    if (!supabase || !session) return;
+    if (!supabase || !session?.user) return;
     setLoading(true);
 
     const { data: profileData } = await supabase
       .from("profiles")
-      .select("role")
+      .select(
+        "role, can_view_workflows, can_view_photos, can_view_blueprints, can_view_budget"
+      )
       .eq("id", session.user.id)
       .maybeSingle();
 
-    if (profileData && VALID_ROLES.includes(profileData.role as UserRole)) {
-      setRole(profileData.role as UserRole);
-    }
-
-    const { data: permData } = await supabase
-      .from("viewer_module_permissions")
-      .select(
-        "can_view_workflows, can_view_photos, can_view_blueprints, can_view_budget"
-      )
-      .eq("user_id", session.user.id)
-      .maybeSingle();
-
-    if (permData) {
+    if (profileData) {
+      if (VALID_ROLES.includes(profileData.role as UserRole)) {
+        setRole(profileData.role as UserRole);
+      }
       setViewerPerms({
-        canViewWorkflows: Boolean(permData.can_view_workflows ?? true),
-        canViewPhotos: Boolean(permData.can_view_photos ?? true),
-        canViewBlueprints: Boolean(permData.can_view_blueprints ?? true),
-        canViewBudget: Boolean(permData.can_view_budget ?? false),
+        canViewWorkflows: Boolean(profileData.can_view_workflows ?? true),
+        canViewPhotos: Boolean(profileData.can_view_photos ?? true),
+        canViewBlueprints: Boolean(profileData.can_view_blueprints ?? true),
+        canViewBudget: Boolean(profileData.can_view_budget ?? false),
       });
     }
 
@@ -262,9 +260,7 @@ export default function EgryCockpitPage() {
         };
       });
       setItems(mapped);
-      setDataSourceLabel(`Supabase (${mapped.length} tétel)`);
-    } else if (budgetRes.error) {
-      setDataSourceLabel(`Hiba: ${budgetRes.error.message}`);
+      setDataSourceLabel(`Supabase (${mapped.length} tétel)`); } else if (budgetRes.error) { setDataSourceLabel(`Hiba: ${budgetRes.error.message}`);
     }
 
     if (queueRes.data) {
@@ -326,7 +322,7 @@ export default function EgryCockpitPage() {
   }, [session]);
 
   useEffect(() => {
-    if (session) {
+    if (session?.user) {
       loadData();
     }
   }, [session, loadData]);
@@ -389,7 +385,7 @@ export default function EgryCockpitPage() {
       }
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
-        const hay = `${item.title} ${item.contractorName || ""} ${item.roomName} ${item.tradeLayerName}`.toLowerCase();
+        const hay = `${item.title}${item.contractorName || ""} ${item.roomName}${item.tradeLayerName}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -476,10 +472,8 @@ export default function EgryCockpitPage() {
     ];
     const rows = filteredItems.map((i) => [
       i.sheetRowId ?? "",
-      `"${i.title.replace(/"/g, '""')}"`,
-      `"${i.roomName}"`,
-      `"${i.tradeLayerName}"`,
-      `"${i.contractorName || ""}"`,
+      `"${i.title.replace(/"/g, '""')}"`, `"${i.roomName}"`,
+      `"${i.tradeLayerName}"`, `"${i.contractorName || ""}"`,
       i.plannedGross,
       i.acceptedGross,
       i.paidGross,
@@ -492,109 +486,187 @@ export default function EgryCockpitPage() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `egry36_koltsegvetes_${new Date().toISOString().slice(0, 10)}.csv`;
-    link.click();
-  };
-
-  if (authLoading) {
-    return (
-      <div className="min-h-screen bg-[#F7F6F2] flex items-center justify-center text-sm text-slate-600">
-        Munkamenet ellenőrzése...
-      </div>
-    );
-  }
-
-  if (!session) {
-    return (
-      <div className="min-h-screen bg-[#F7F6F2] flex items-center justify-center p-4">
-        <div className="w-full max-w-md bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-5">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-slate-900 text-amber-50 flex items-center justify-center font-semibold">
-              E36
-            </div>
-            <div>
-              <h1 className="text-lg font-semibold text-slate-900">
-                EGRY 36 • Projekt Cockpit
-              </h1>
-              <p className="text-xs text-slate-500">
-                Bejelentkezés a felújítási projektbe
+    link.download = `egry36_koltsegvetes_${new Date().toISOString().slice(0, 10)}.csv`; link.click(); };  if (authLoading) { return ( <div className="min-h-screen bg-[#F7F6F2] flex items-center justify-center text-sm text-slate-600"> Munkamenet ellenőrzése... </div> ); }  if (!session) { return ( <div className="min-h-screen bg-[#F7F6F2] flex items-center justify-center p-4"> <div className="w-full max-w-md bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-5"> <div className="flex items-center gap-3"> <div className="w-10 h-10 rounded-xl bg-slate-900 text-amber-50 flex items-center justify-center font-semibold"> E36 </div> <div> <h1 className="text-lg font-semibold text-slate-900"> EGRY 36 • Projekt Cockpit </h1> <p className="text-xs text-slate-500"> Bejelentkezés a felújítási projektbe </p> </div> </div>  <form onSubmit={handleLogin} className="space-y-3"> <div> <label className="block text-xs font-medium text-slate-700 mb-1"> E-mail cím </label> <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="peter.todor@gmail.com" className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900" /> </div> <div> <label className="block text-xs font-medium text-slate-700 mb-1"> Jelszó </label> <input type="password" required value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900" /> </div>  {authError && ( <p className="text-xs text-rose-600 bg-rose-50 border border-rose-200 rounded-lg p-2.5"> {authError} </p> )}  <button type="submit" disabled={submittingAuth} className="w-full py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 disabled:opacity-60" > {submittingAuth ? "Belépés..." : "Belépés"} </button> </form> </div> </div> ); }  const canSeeBudget = role === "co_owner" \vert{}\vert{} role === "pm" \vert{}\vert{} (role === "viewer" && viewerPerms.canViewBudget);  return ( <div className="min-h-screen bg-[#F7F6F2] text-slate-900 pb-24 md:pb-12"> {toastMsg && ( <div className="fixed bottom-20 md:bottom-6 right-6 z-50 rounded-xl bg-slate-900 text-white px-4 py-3 text-sm font-medium shadow-lg border border-slate-700"> {toastMsg} </div> )}  <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200/80"> <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4"> <div className="flex items-center gap-3"> <div className="w-9 h-9 rounded-xl bg-slate-900 text-amber-50 flex items-center justify-center font-semibold tracking-tight text-sm"> E36 </div> <div> <div className="flex items-center gap-2"> <h1 className="font-semibold text-slate-900 tracking-tight text-base sm:text-lg"> EGRY 36 • Projekt Cockpit </h1> <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200"> {dataSourceLabel} </span> </div> <p className="text-xs text-slate-500 hidden sm:block"> 1111 Budapest, Egry József u. 36. 7/3 • {areaSqm} m² {session.user.email ? ` • ${session.user.email}` : ""}
               </p>
             </div>
           </div>
 
-          <form onSubmit={handleLogin} className="space-y-3">
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                E-mail cím
-              </label>
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="peter.todor@gmail.com"
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Jelszó
-              </label>
-              <input
-                type="password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900"
-              />
-            </div>
-
-            {authError && (
-              <p className="text-xs text-rose-600 bg-rose-50 border border-rose-200 rounded-lg p-2.5">
-                {authError}
-              </p>
+          <div className="flex items-center gap-2 sm:gap-3">
+            {(freshBudgetCount > 0 || freshQueueCount > 0) && (
+              <button
+                onClick={markAllAsSeen}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100 transition"
+                title="Minden új tétel megtekintettnek jelölése"
+              >
+                <span className="w-2 h-2 rounded-full bg-sky-500 animate-pulse" />
+                <span>{freshBudgetCount + freshQueueCount} új</span>
+              </button>
             )}
 
-            <button
-              type="submit"
-              disabled={submittingAuth}
-              className="w-full py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 disabled:opacity-60"
+            <select
+              value={role}
+              onChange={(e) => setRole(e.target.value as UserRole)}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs sm:text-sm font-medium text-slate-800 shadow-sm focus:outline-none focus:ring-2 focus:ring-slate-900"
             >
-              {submittingAuth ? "Belépés..." : "Belépés"}
+              <option value="co_owner">Tulajdonos (Péter / Rita)</option>
+              <option value="pm">Projektvezető (Misi)</option>
+              <option value="contractor">Mester Portál (Seres Csaba)</option>
+              <option value="viewer">Nézegető (Tervező / Család)</option>
+            </select>
+
+            <button
+              onClick={handleLogout}
+              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50"
+            >
+              Kilépés
             </button>
-          </form>
+          </div>
         </div>
-      </div>
-    );
-  }
 
-  const canSeeBudget =
-    role === "co_owner" ||
-    role === "pm" ||
-    (role === "viewer" && viewerPerms.canViewBudget);
+        <nav className="hidden md:block border-t border-slate-100 bg-white">
+          <div className="max-w-7xl mx-auto px-6 flex items-center gap-1">
+            {[
+              {
+                id: "overview" as NavTab,
+                label: "1. Áttekintés",
+                badge: queueItems.length,
+              },
+              {
+                id: "budget" as NavTab,
+                label: "2. Költségvetés & Táblák",
+                badge: freshBudgetCount,
+              },
+              {
+                id: "execution" as NavTab,
+                label: "3. Kivitelezés & Hibalista",
+                badge: 0,
+              },
+              {
+                id: "market" as NavTab,
+                label: "4. Piaci Benchmark & Szemle",
+                badge: 0,
+              },
+              {
+                id: "settings" as NavTab,
+                label: "5. Beállítások & Jogosultságok",
+                badge: 0,
+              },
+            ].map((tab) => {
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`relative px-4 py-3 text-sm font-medium transition flex items-center gap-2 border-b-2 ${
+                    active
+                      ? "border-slate-900 text-slate-900"
+                      : "border-transparent text-slate-500 hover:text-slate-800"
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  {tab.badge > 0 && (
+                    <span
+                      className={`px-1.5 py-0.5 text-[11px] font-semibold rounded-full ${
+                        active
+                          ? "bg-slate-900 text-white"
+                          : "bg-sky-100 text-sky-800"
+                      }`}
+                    >
+                      {tab.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      </header>
 
-  return (
-    <div className="min-h-screen bg-[#F7F6F2] text-slate-900 pb-24 md:pb-12">
-      {toastMsg && (
-        <div className="fixed bottom-20 md:bottom-6 right-6 z-50 rounded-xl bg-slate-900 text-white px-4 py-3 text-sm font-medium shadow-lg border border-slate-700">
-          {toastMsg}
-        </div>
-      )}
-
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200/80">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-slate-900 text-amber-50 flex items-center justify-center font-semibold tracking-tight text-sm">
-              E36
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="font-semibold text-slate-900 tracking-tight text-base sm:text-lg">
-                  EGRY 36 • Projekt Cockpit
-                </h1>
-                <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
-                  {dataSourceLabel}
-                </span>
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 space-y-6">
+        {activeTab === "overview" && (
+          <div className="space-y-6">
+            {canSeeBudget ? (
+              <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                {[
+                  {
+                    title: "Tervezett keret",
+                    amount: summary.plannedTotal,
+                    perSqm: summary.plannedPerSqm,
+                    accent: "text-slate-900",
+                  },
+                  {
+                    title: "Elfogadott ajánlatok",
+                    amount: summary.acceptedTotal,
+                    perSqm: summary.acceptedPerSqm,
+                    accent: "text-indigo-700",
+                  },
+                  {
+                    title: "Ténylegesen kifizetve",
+                    amount: summary.paidTotal,
+                    perSqm: summary.paidPerSqm,
+                    accent: "text-emerald-700",
+                  },
+                  {
+                    title: "Fennmaradó hátralék",
+                    amount: summary.remainingTotal,
+                    perSqm: summary.remainingPerSqm,
+                    accent: "text-amber-700",
+                  },
+                ].map((kpi) => (
+                  <div
+                    key={kpi.title}
+                    className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs"
+                  >
+                    <p className="text-xs font-medium uppercase tracking-wider text-slate-500">
+                      {kpi.title}
+                    </p>
+                    <p
+                      className={`mt-2 text-2xl font-semibold tabular-nums tracking-tight ${kpi.accent}`}
+                    >
+                      {formatHuf(kpi.amount)}
+                    </p>
+                    <div className="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600">
+                      <span>Egységár ({areaSqm} m²):</span>
+                      <span className="font-semibold tabular-nums">
+                        {formatHuf(kpi.perSqm)}/m²
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </section>
+            ) : (
+              <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-sm text-amber-900">
+                A pénzügyi mutatók ebben a szerepkörben el vannak rejtve.
               </div>
-              <p className="text-xs text-slate-500 hidden sm:block">
+            )}
+
+            {(role === "co_owner" || role === "pm") && (
+              <section className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs space-y-4">
+                <div>
+                  <h2 className="text-base font-semibold text-slate-900">
+                    Jóváhagyási várólista ({queueItems.length})
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Gmailből és szinkronból érkező jelölt tételek – egy kattintással megnyitható az eredeti e-mail
+                  </p>
+                </div>
+
+                {queueItems.length === 0 ? (
+                  <p className="text-sm text-slate-500 py-4">
+                    Nincs függőben lévő jóváhagyási elem.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {queueItems.slice(0, 8).map((q) => {
+                      const fresh = isItemFresh(q.createdAt, lastSeenIso);
+                      const gmailHref = buildGmailUrl({
+                        messageId: q.gmailMessageId,
+                        threadId: q.gmailThreadId,
+                        subject: q.emailSubject || q.title,
+                        senderEmail: q.senderEmail,
+                        fallbackQuery: q.contractorName || q.title,
+                      });
+                      return (
+                        <div
+                          key={q.id}
+                          className={`rounded-xl border p-4 flex flex-col
