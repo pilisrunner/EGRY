@@ -644,7 +644,7 @@ export function CockpitView(props: CockpitViewProps) {
                     accent: "text-slate-900",
                   },
                   {
-                    ",
+                    title: "Elfogadott ajánlat",
                     amount: summary.acceptedTotal,
                     perSqm: summary.acceptedPerSqm,
                     accent: "text-indigo-700",
