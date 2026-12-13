@@ -152,22 +152,30 @@ export default function EgryCockpitPage() {
     if (!supabase || !session) return;
     setLoading(true);
 
-    // Felhasználói profil szerepkörének betöltése
     const { data: profileData } = await supabase
       .from("profiles")
-      .select("role, can_view_workflows, can_view_photos, can_view_blueprints, can_view_budget")
+      .select("role")
       .eq("id", session.user.id)
       .maybeSingle();
 
-    if (profileData) {
-      if (VALID_ROLES.includes(profileData.role as UserRole)) {
-        setRole(profileData.role as UserRole);
-      }
+    if (profileData && VALID_ROLES.includes(profileData.role as UserRole)) {
+      setRole(profileData.role as UserRole);
+    }
+
+    const { data: permData } = await supabase
+      .from("viewer_module_permissions")
+      .select(
+        "can_view_workflows, can_view_photos, can_view_blueprints, can_view_budget"
+      )
+      .eq("user_id", session.user.id)
+      .maybeSingle();
+
+    if (permData) {
       setViewerPerms({
-        canViewWorkflows: Boolean(profileData.can_view_workflows ?? true),
-        canViewPhotos: Boolean(profileData.can_view_photos ?? true),
-        canViewBlueprints: Boolean(profileData.can_view_blueprints ?? true),
-        canViewBudget: Boolean(profileData.can_view_budget ?? false),
+        canViewWorkflows: Boolean(permData.can_view_workflows ?? true),
+        canViewPhotos: Boolean(permData.can_view_photos ?? true),
+        canViewBlueprints: Boolean(permData.can_view_blueprints ?? true),
+        canViewBudget: Boolean(permData.can_view_budget ?? false),
       });
     }
 
@@ -189,68 +197,70 @@ export default function EgryCockpitPage() {
       for (const p of paymentsRes.data as Record<string, unknown>[]) {
         const bId = String(p.budget_item_id || "");
         if (!bId) continue;
-        paidByItem.set(bId, (paidByItem.get(bId) || 0) + Number(p.amount_gross || 0));
+        paidByItem.set(
+          bId,
+          (paidByItem.get(bId) || 0) + Number(p.amount_gross || 0)
+        );
       }
     }
 
     if (budgetRes.data) {
-      const mapped: BudgetItem[] = (budgetRes.data as Record<string, unknown>[]).map(
-        (row, idx) => {
-          const id = String(row.id ?? idx);
-          const roomObj = row.rooms as { name?: string } | null;
-          const layerObj = row.trade_layers as { name?: string } | null;
+      const mapped: BudgetItem[] = (
+        budgetRes.data as Record<string, unknown>[]
+      ).map((row, idx) => {
+        const id = String(row.id ?? idx);
+        const roomObj = row.rooms as { name?: string } | null;
+        const layerObj = row.trade_layers as { name?: string } | null;
 
-          const planned = Number(row.planned_gross ?? row.total_gross ?? 0);
-          const accepted = Number(
-            row.accepted_gross ?? row.total_gross ?? planned
-          );
-          const rawStage = String(
-            row.workflow_stage || "planned"
-          ) as WorkflowStage;
+        const planned = Number(row.planned_gross ?? row.total_gross ?? 0);
+        const accepted = Number(
+          row.accepted_gross ?? row.total_gross ?? planned
+        );
+        const rawStage = String(
+          row.workflow_stage || "planned"
+        ) as WorkflowStage;
 
-          const dbPaid = Number(row.paid_gross ?? paidByItem.get(id) ?? 0);
-          const paid =
-            rawStage === "paid" && dbPaid === 0 ? accepted : dbPaid;
+        const dbPaid = Number(row.paid_gross ?? paidByItem.get(id) ?? 0);
+        const paid = rawStage === "paid" && dbPaid === 0 ? accepted : dbPaid;
 
-          const notesStr = (row.notes as string | null) ?? null;
-          const contractor =
-            (row.contractor_name as string | null) ??
-            parseContractorFromNotes(notesStr);
+        const notesStr = (row.notes as string | null) ?? null;
+        const contractor =
+          (row.contractor_name as string | null) ??
+          parseContractorFromNotes(notesStr);
 
-          return {
-            id,
-            sheetRowId:
-              (row.sheet_row_number as number | null) ??
-              (row.sheet_row_id as number | null) ??
-              idx + 1,
-            title: String(row.title || "Névtelen tétel"),
-            roomName: String(
-              roomObj?.name || row.room_name || "Általános / Közös"
-            ),
-            tradeLayerName: String(
-              layerObj?.name || row.trade_layer_name || "Általános"
-            ),
-            contractorName: contractor,
-            plannedGross: Number.isNaN(planned) ? 0 : planned,
-            acceptedGross: Number.isNaN(accepted) ? 0 : accepted,
-            paidGross: Number.isNaN(paid) ? 0 : paid,
-            paymentMethod:
-              (row.payment_method as "transfer" | "cash" | null) ?? null,
-            startDate: (row.start_date as string | null) ?? null,
-            endDate: (row.completion_date as string | null) ?? null,
-            workflowStage: rawStage,
-            pmReviewed: Boolean(row.pm_qc_approved_at || row.pm_reviewed),
-            qcApproved: Boolean(row.pm_qc_approved_at || row.qc_approved),
-            gmailMessageId: (row.gmail_message_id as string | null) ?? null,
-            gmailThreadId: (row.gmail_thread_id as string | null) ?? null,
-            emailSubject: (row.email_subject as string | null) ?? null,
-            senderEmail: (row.sender_email as string | null) ?? null,
-            notes: notesStr,
-            createdAt: (row.created_at as string | null) ?? null,
-            updatedAt: (row.updated_at as string | null) ?? null,
-          };
-        }
-      );
+        return {
+          id,
+          sheetRowId:
+            (row.sheet_row_number as number | null) ??
+            (row.sheet_row_id as number | null) ??
+            idx + 1,
+          title: String(row.title || "Névtelen tétel"),
+          roomName: String(
+            roomObj?.name || row.room_name || "Általános / Közös"
+          ),
+          tradeLayerName: String(
+            layerObj?.name || row.trade_layer_name || "Általános"
+          ),
+          contractorName: contractor,
+          plannedGross: Number.isNaN(planned) ? 0 : planned,
+          acceptedGross: Number.isNaN(accepted) ? 0 : accepted,
+          paidGross: Number.isNaN(paid) ? 0 : paid,
+          paymentMethod:
+            (row.payment_method as "transfer" | "cash" | null) ?? null,
+          startDate: (row.start_date as string | null) ?? null,
+          endDate: (row.completion_date as string | null) ?? null,
+          workflowStage: rawStage,
+          pmReviewed: Boolean(row.pm_qc_approved_at || row.pm_reviewed),
+          qcApproved: Boolean(row.pm_qc_approved_at || row.qc_approved),
+          gmailMessageId: (row.gmail_message_id as string | null) ?? null,
+          gmailThreadId: (row.gmail_thread_id as string | null) ?? null,
+          emailSubject: (row.email_subject as string | null) ?? null,
+          senderEmail: (row.sender_email as string | null) ?? null,
+          notes: notesStr,
+          createdAt: (row.created_at as string | null) ?? null,
+          updatedAt: (row.updated_at as string | null) ?? null,
+        };
+      });
       setItems(mapped);
       setDataSourceLabel(`Supabase (${mapped.length} tétel)`);
     } else if (budgetRes.error) {
@@ -300,4 +310,291 @@ export default function EgryCockpitPage() {
               ? Number(payload.amount_gross)
               : null,
           summary: String(
-            payload.summary || row.discrepancy
+            payload.summary || row.discrepancy_note || "Ellenőrzésre vár"
+          ),
+          discrepancyNote: (row.discrepancy_note as string | null) ?? null,
+          matchedBudgetItemId:
+            (row.matched_budget_item_id as string | null) ?? null,
+          status: "pending",
+          createdAt: String(row.created_at || new Date().toISOString()),
+        };
+      });
+      setQueueItems(mappedQ);
+    }
+
+    setLoading(false);
+  }, [session]);
+
+  useEffect(() => {
+    if (session) {
+      loadData();
+    }
+  }, [session, loadData]);
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!supabase) return;
+    setSubmittingAuth(true);
+    setAuthError(null);
+    const { error } = await supabase.auth.signInWithPassword({
+      email: email.trim(),
+      password,
+    });
+    if (error) {
+      setAuthError(error.message);
+    }
+    setSubmittingAuth(false);
+  };
+
+  const handleLogout = async () => {
+    if (!supabase) return;
+    await supabase.auth.signOut();
+    setSession(null);
+    setItems([]);
+    setQueueItems([]);
+  };
+
+  const summary = useMemo(
+    () => calculateCockpitSummary(items, areaSqm),
+    [items, areaSqm]
+  );
+
+  const freshBudgetCount = useMemo(
+    () =>
+      items.filter((i) =>
+        isItemFresh(i.updatedAt || i.createdAt, lastSeenIso)
+      ).length,
+    [items, lastSeenIso]
+  );
+
+  const freshQueueCount = useMemo(
+    () =>
+      queueItems.filter((q) => isItemFresh(q.createdAt, lastSeenIso)).length,
+    [queueItems, lastSeenIso]
+  );
+
+  const filteredItems = useMemo(() => {
+    return items.filter((item) => {
+      if (role === "contractor" && item.contractorName !== "Seres Csaba") {
+        return false;
+      }
+      if (
+        onlyFresh &&
+        !isItemFresh(item.updatedAt || item.createdAt, lastSeenIso)
+      ) {
+        return false;
+      }
+      if (stageFilter !== "all" && item.workflowStage !== stageFilter) {
+        return false;
+      }
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase();
+        const hay = `${item.title} ${item.contractorName || ""} ${item.roomName} ${item.tradeLayerName}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [items, role, onlyFresh, lastSeenIso, stageFilter, searchQuery]);
+
+  const handleStageChange = async (
+    itemId: string,
+    nextStage: WorkflowStage,
+    markPaidFull = false
+  ) => {
+    const target = items.find((i) => i.id === itemId);
+    if (!target) return;
+    const newPaid = markPaidFull
+      ? Math.max(target.acceptedGross, target.plannedGross)
+      : target.paidGross;
+
+    setItems((prev) =>
+      prev.map((i) =>
+        i.id === itemId
+          ? {
+              ...i,
+              workflowStage: nextStage,
+              paidGross: newPaid,
+              updatedAt: new Date().toISOString(),
+            }
+          : i
+      )
+    );
+
+    if (supabase) {
+      await supabase
+        .from("budget_items")
+        .update({
+          workflow_stage: nextStage,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", itemId);
+
+      if (markPaidFull && newPaid > target.paidGross) {
+        await supabase.from("payments").insert({
+          budget_item_id: itemId,
+          amount_gross: newPaid - target.paidGross,
+          payment_date: new Date().toISOString().slice(0, 10),
+          method: "cash",
+          payment_type: "final",
+          source: "manual_cash",
+          verified_by_owner: true,
+        });
+      }
+    }
+    showToast(`Státusz frissítve: ${STAGE_META[nextStage].label}`);
+  };
+
+  const handleQueueDecision = async (
+    queueId: string,
+    decision: "approved" | "rejected"
+  ) => {
+    setQueueItems((prev) => prev.filter((q) => q.id !== queueId));
+    if (supabase) {
+      await supabase
+        .from("approval_queue")
+        .update({ status: decision })
+        .eq("id", queueId);
+    }
+    showToast(
+      decision === "approved"
+        ? "Várólistás elem jóváhagyva."
+        : "Várólistás elem elvetve."
+    );
+  };
+
+  const exportCsv = () => {
+    const headers = [
+      "Sor",
+      "Tétel",
+      "Helyiség",
+      "Szakág",
+      "Vállalkozó",
+      "Tervezett (Ft)",
+      "Elfogadott (Ft)",
+      "Kifizetett (Ft)",
+      "Státusz",
+    ];
+    const rows = filteredItems.map((i) => [
+      i.sheetRowId ?? "",
+      `"${i.title.replace(/"/g, '""')}"`,
+      `"${i.roomName}"`,
+      `"${i.tradeLayerName}"`,
+      `"${i.contractorName || ""}"`,
+      i.plannedGross,
+      i.acceptedGross,
+      i.paidGross,
+      STAGE_META[i.workflowStage].label,
+    ]);
+    const csv = [headers.join(";"), ...rows.map((r) => r.join(";"))].join("\n");
+    const blob = new Blob(["\uFEFF" + csv], {
+      type: "text/csv;charset=utf-8;",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `egry36_koltsegvetes_${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+  };
+
+  if (authLoading) {
+    return (
+      <div className="min-h-screen bg-[#F7F6F2] flex items-center justify-center text-sm text-slate-600">
+        Munkamenet ellenőrzése...
+      </div>
+    );
+  }
+
+  if (!session) {
+    return (
+      <div className="min-h-screen bg-[#F7F6F2] flex items-center justify-center p-4">
+        <div className="w-full max-w-md bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-5">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-slate-900 text-amber-50 flex items-center justify-center font-semibold">
+              E36
+            </div>
+            <div>
+              <h1 className="text-lg font-semibold text-slate-900">
+                EGRY 36 • Projekt Cockpit
+              </h1>
+              <p className="text-xs text-slate-500">
+                Bejelentkezés a felújítási projektbe
+              </p>
+            </div>
+          </div>
+
+          <form onSubmit={handleLogin} className="space-y-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                E-mail cím
+              </label>
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="peter.todor@gmail.com"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Jelszó
+              </label>
+              <input
+                type="password"
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="••••••••"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900"
+              />
+            </div>
+
+            {authError && (
+              <p className="text-xs text-rose-600 bg-rose-50 border border-rose-200 rounded-lg p-2.5">
+                {authError}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={submittingAuth}
+              className="w-full py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 disabled:opacity-60"
+            >
+              {submittingAuth ? "Belépés..." : "Belépés"}
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  const canSeeBudget =
+    role === "co_owner" ||
+    role === "pm" ||
+    (role === "viewer" && viewerPerms.canViewBudget);
+
+  return (
+    <div className="min-h-screen bg-[#F7F6F2] text-slate-900 pb-24 md:pb-12">
+      {toastMsg && (
+        <div className="fixed bottom-20 md:bottom-6 right-6 z-50 rounded-xl bg-slate-900 text-white px-4 py-3 text-sm font-medium shadow-lg border border-slate-700">
+          {toastMsg}
+        </div>
+      )}
+
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200/80">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-slate-900 text-amber-50 flex items-center justify-center font-semibold tracking-tight text-sm">
+              E36
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h1 className="font-semibold text-slate-900 tracking-tight text-base sm:text-lg">
+                  EGRY 36 • Projekt Cockpit
+                </h1>
+                <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  {dataSourceLabel}
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 hidden sm:block">
